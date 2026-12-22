@@ -312,12 +312,46 @@ app.get("/api/health", async (req, res) => {
   catch (e) { out.database_connected = false; out.status = "NOT READY: " + e.message; }
   res.set("Cache-Control", "no-store").json(out);
 });
+/* until the database is connected, visitors still see the built-in Jan–Mar 2026 papers (abstracts only) */
+const SEED = (() => { try { return require("./seed/papers.json").map((p, i) => ({ id: i + 1, title: p.title, authors: p.authors,
+  affiliation: p.affiliation || "", abstract: p.abstract || "", keywords: p.keywords || "", subject: p.subject || "", language: p.language || "",
+  paper_type: p.paper_type || "", volume: p.volume || "", issue_no: p.issue_no || "", period: p.period || "", year: p.year || "",
+  pages: p.pages || "", doi: "", sort_order: p.sort_order || 0, views: 0, downloads: 0, created_at: "", file_size: 0, has_file: 0, status: "published" })); }
+  catch { return []; } })();
+function offline(req, res) {
+  const P = req.path;
+  if (req.method === "GET" && P === "/api/auth/me") return res.json({ user: null, admin: false, offline: true });
+  if (req.method === "GET" && (P === "/api/settings")) return res.json({});
+  if (req.method === "GET" && P === "/api/covers") return res.json({ covers: [] });
+  if (req.method === "GET" && P === "/api/admin/phone-hint") return res.json({ phoneHint: phoneHint() });
+  if (req.method === "GET" && P === "/api/issues") {
+    const g = {}; for (const p of SEED) { const k = [p.volume, p.issue_no, p.period, p.year].join("|"); (g[k] = g[k] || { volume: p.volume, issue_no: p.issue_no, period: p.period, year: p.year, count: 0 }).count++; }
+    return res.json({ issues: Object.values(g) });
+  }
+  if (req.method === "GET" && P === "/api/papers") {
+    const q = clean(req.query.q, 100).toLowerCase();
+    let list = SEED.filter(p => !q || (p.title + " " + p.authors + " " + p.keywords + " " + p.abstract).toLowerCase().includes(q));
+    if (req.query.volume) list = list.filter(p => p.volume === req.query.volume);
+    if (req.query.issue) list = list.filter(p => p.issue_no === req.query.issue);
+    if (req.query.subject) list = list.filter(p => p.subject === req.query.subject);
+    return res.json({ papers: list });
+  }
+  const m = req.method === "GET" && P.match(/^\/api\/papers\/(\d+)$/);
+  if (m) { const p = SEED.find(x => x.id === Number(m[1])); return p ? res.json({ paper: p, canDownload: false }) : res.status(404).json({ error: "Paper not found." }); }
+  return null;
+}
 /* wait for the database before answering */
-app.use((req, res, next) => ensureReady().then(() => next(), e => {
-  console.error("  ✖", e.message);
-  if (req.path.startsWith("/api/")) return res.status(503).json({ error: "The website is not set up yet: " + e.message });
-  next();
-}));
+app.use((req, res, next) => {
+  if (req.path === "/api/health") return next();
+  ensureReady().then(() => next(), e => {
+    console.error("  ✖", e.message);
+    if (!req.path.startsWith("/api/")) return next();
+    if (offline(req, res) !== null) return;
+    const forEditor = req.path.startsWith("/api/admin/");
+    res.status(503).json({ error: forEditor ? "The website is not set up yet: " + e.message
+      : "Login, downloads and paper submission are not available just now. Please try again later.", setup: e.message });
+  });
+});
 app.use(express.json({ limit: "1mb" }));
 
 /* ===== reader accounts ===== */
