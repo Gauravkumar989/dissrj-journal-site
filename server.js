@@ -297,6 +297,18 @@ const app = express();
 app.disable("x-powered-by");
 app.set("trust proxy", true);
 app.use((req, res, next) => { res.set("X-Content-Type-Options", "nosniff"); next(); });
+/* set-up check: open /api/health to see what is missing (shows yes/no and setting names, never values) */
+app.get("/api/health", async (req, res) => {
+  const env = process.env, dbVars = Object.keys(env).filter(k => /^postgres(ql)?:\/\//.test(env[k] || "")).sort();
+  const out = {
+    database_address_found: !!databaseUrl(), database_settings_seen: dbVars,
+    ADMIN_ID_set: !!env.ADMIN_ID, ADMIN_PASSWORD_set: !!env.ADMIN_PASSWORD,
+    otp_by_sms_ready: smsReady(), otp_by_email_ready: mailReady(), on_vercel: !!env.VERCEL,
+  };
+  try { await ensureReady(); out.database_connected = true; out.status = "OK: the website is set up."; }
+  catch (e) { out.database_connected = false; out.status = "NOT READY: " + e.message; }
+  res.set("Cache-Control", "no-store").json(out);
+});
 /* wait for the database before answering */
 app.use((req, res, next) => ensureReady().then(() => next(), e => {
   console.error("  ✖", e.message);
