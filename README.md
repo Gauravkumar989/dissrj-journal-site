@@ -114,7 +114,7 @@ PDFs are sent in 3 MB parts, so files of any size up to `MAX_UPLOAD_MB` (default
 - **First time:** if no editor account exists, Editor Login turns into **Create the chief editor login**. Only the person who gets the OTP (email `OWNER_EMAIL`/`SMTP_USER`, or SMS to `OWNER_PHONE`) can create it.
 - **Change later:** Editor Panel → **🔒 Members & Login** → **Send OTP** → change ID / password, add or remove members.
 - **Forgot:** Editor Login → **Forgot editor ID or password?** → **Send OTP** → set a new ID / password.
-- Changing `ADMIN_ID` / `ADMIN_PASSWORD` in Vercel after the account exists does **not** change the login; use the OTP instead.
+- **Locked out?** Change `ADMIN_ID` / `ADMIN_PASSWORD` in Vercel and **Redeploy**: the chief editor login is set to those values. (A change made later with the OTP stays until you change these settings again.)
 
 Good to know about Vercel:
 - The free **Hobby** plan is meant for non-commercial sites. If the journal earns money (for example publication fees), Vercel's terms ask for the **Pro** plan.

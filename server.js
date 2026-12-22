@@ -95,12 +95,27 @@ async function init() {
 
   /* first editor (the chief editor): from ADMIN_ID / ADMIN_PASSWORD if set, otherwise created on the
      Editor Login page with an OTP sent to the authorized email / mobile */
+  const envId = (process.env.ADMIN_ID || "").trim(), envPw = process.env.ADMIN_PASSWORD || "";
   if (!(await db.get("SELECT 1 AS x FROM admins LIMIT 1"))) {
-    const id = process.env.ADMIN_ID, pw = process.env.ADMIN_PASSWORD;
-    if (id && pw) {
-      await db.run("INSERT INTO admins(username,password_hash,role) VALUES(?,?,'owner') ON CONFLICT DO NOTHING", id, hashPassword(pw));
-      console.log(`  ✔ Chief editor account "${id}" created. You can now remove ADMIN_PASSWORD.`);
+    if (envId && envPw) {
+      await db.run("INSERT INTO admins(username,password_hash,name,role) VALUES(?,?,?,'owner') ON CONFLICT DO NOTHING", envId, hashPassword(envPw), "Chief Editor");
+      console.log(`  ✔ Chief editor account "${envId}" created.`);
     } else console.log("  ℹ No editor account yet: open Editor Login and create it with an OTP.");
+  }
+  /* when ADMIN_ID / ADMIN_PASSWORD are changed (e.g. in Vercel), the chief editor's login follows them once;
+     a later change made with the OTP stays until these settings are changed again */
+  if (envId && envPw) {
+    const sig = crypto.createHmac("sha256", "dissrj-admin-env").update(envId + "\0" + envPw).digest("hex");
+    const last = await db.get("SELECT value FROM meta WHERE key='admin_env'");
+    if (!last || last.value !== sig) {
+      const owner = await db.get("SELECT id FROM admins WHERE role='owner' ORDER BY id LIMIT 1") || await db.get("SELECT id FROM admins ORDER BY id LIMIT 1");
+      if (owner) {
+        await db.run("UPDATE admins SET username=username||'-old'||id WHERE lower(username)=lower(?) AND id<>?", envId, owner.id);
+        await db.run("UPDATE admins SET username=?, password_hash=?, role='owner' WHERE id=?", envId, hashPassword(envPw), owner.id);
+        console.log(`  ✔ Chief editor login set to "${envId}" from ADMIN_ID / ADMIN_PASSWORD.`);
+      }
+      await db.run("INSERT INTO meta(key,value) VALUES('admin_env',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", sig);
+    }
   }
   await db.run(`UPDATE admins SET role='owner' WHERE id=(SELECT MIN(id) FROM admins)
     AND NOT EXISTS(SELECT 1 FROM admins WHERE role='owner')`);
