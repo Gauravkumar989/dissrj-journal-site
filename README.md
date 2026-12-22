@@ -108,6 +108,7 @@ PDFs are sent in 3 MB parts, so files of any size up to `MAX_UPLOAD_MB` (default
 
 **If the site says "The website is not set up yet":**
 - *No database is connected* (or *EROFS: read-only file system*): the Neon database is not linked to this project. Open **Storage**, create or choose the Neon database, click **Connect Project**, tick **Production, Preview and Development**, then **Redeploy**. Settings only reach the site after a redeploy.
+- *Build log says "DISSRJ: these files are missing"* (or *"The pattern api/index.js … doesn't match any Serverless Functions"*): part of the project did not reach Vercel. Import the GitHub repository **dissrj-journal** (or upload the whole project with the `api`, `public` and `seed` folders) and keep **Settings → Build and Deployment → Root Directory** empty.
 - *No editor account yet*: either add `ADMIN_ID` and `ADMIN_PASSWORD` in **Settings → Environment Variables** and **Redeploy**, or (with `SMTP_USER`/`SMTP_PASS` or SMS set up) open **Editor Login**: it shows **Create the chief editor login**; press **Send OTP**, type the code from the email / SMS, choose the ID (`BhardwajSonu` is filled in) and password.
 
 ### Editor ID and password with OTP

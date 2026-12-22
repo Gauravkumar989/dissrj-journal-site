@@ -1,7 +1,7 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": null,
-  "buildCommand": "",
+  "buildCommand": "node vercel-check.js",
   "outputDirectory": "public",
   "rewrites": [
     {
@@ -9,12 +9,6 @@
       "destination": "/api"
     }
   ],
-  "functions": {
-    "api/index.js": {
-      "maxDuration": 30,
-      "excludeFiles": "{node_modules/@electric-sql/**,data/**,seed/pdfs/**,tools/**}"
-    }
-  },
   "headers": [
     {
       "source": "/(.*)",
