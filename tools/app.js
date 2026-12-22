@@ -7,7 +7,7 @@ async function api(url, opt={}){
   const o = { credentials:"same-origin", ...opt };
   if(o.json){ o.method=o.method||"POST"; o.headers={"Content-Type":"application/json"}; o.body=JSON.stringify(o.json); delete o.json; }
   let r;
-  try{ r = await fetch(url,o); }catch(e){ API_DOWN=true; throw new Error("Server is not reachable. Start the website with “npm start”."); }
+  try{ r = await fetch(url,o); }catch(e){ API_DOWN=true; throw new Error("Server is not reachable. Please check your internet connection and try again."); }
   let d={}; try{ d=await r.json(); }catch(e){}
   if(!r.ok) throw Object.assign(new Error(d.error||("Error "+r.status)),{status:r.status});
   return d;
@@ -18,6 +18,35 @@ const issueLabel = p => [p.volume, p.issue_no?`No. ${p.issue_no}`:""].filter(Boo
 const issueKey = p => `${p.volume}|${p.issue_no}`;
 const fmtSize = b => b>1048576 ? (b/1048576).toFixed(1)+" MB" : Math.max(1,Math.round(b/1024))+" KB";
 const dlUrl = (id,view) => `/api/papers/${id}/download${view?"?view=1":""}`;
+/* full PDF: fetched in parts and joined in the browser (works on Vercel for any size) */
+let PDF_BUSY=false;
+async function getPdf(id, view){
+  if(PDF_BUSY) return; PDF_BUSY=true;
+  const win = view ? window.open("", "_blank") : null;
+  if(win) win.document.write("<p style='font-family:sans-serif;padding:2rem'>Opening the paper…</p>");
+  try{
+    const info=await api(`/api/papers/${id}/file${view?"":"?log=1"}`);
+    toast(tx("Preparing the PDF…","PDF तैयार हो रही है…"));
+    const parts=[];
+    for(let i=0;i<info.parts;i++){
+      const r=await fetch(`/api/papers/${id}/file/${i}`,{credentials:"same-origin"});
+      if(!r.ok) throw new Error(tx("Could not load the PDF. Please try again.","PDF लोड नहीं हो सकी। फिर से प्रयास करें।"));
+      parts.push(await r.arrayBuffer());
+    }
+    const url=URL.createObjectURL(new Blob(parts,{type:"application/pdf"}));
+    if(win){ win.location.href=url; }
+    else { const a=document.createElement("a"); a.href=url; a.download=info.name; document.body.appendChild(a); a.click(); a.remove(); toast(tx("Download started.","डाउनलोड शुरू हो गया।")); }
+    setTimeout(()=>URL.revokeObjectURL(url), 120000);
+  }catch(err){
+    if(win) win.close();
+    if(err.status===401){ location.hash="login?next=paper/"+id; return; }
+    toast(esc(err.message));
+  }finally{ PDF_BUSY=false; }
+}
+document.addEventListener("click",e=>{
+  const a=e.target.closest("a[data-pdf]"); if(!a) return;
+  e.preventDefault(); getPdf(a.dataset.pdf, a.dataset.view==="1");
+});
 
 /* ---------- who is logged in ---------- */
 function drawEdLink(){ const k = ME.admin ? "adminT" : "edLogin"; $("#edLink").innerHTML = `🔑 <span data-i18n="${k}">${t(k)}</span>`; }
@@ -39,7 +68,7 @@ async function refreshMe(){
 function paperRow(p){
   const can = ME.user || ME.admin;
   const pdf = !p.has_file ? "" : can
-    ? `<a class="pdf" href="${dlUrl(p.id)}"><svg width="12" height="12" style="fill:currentColor"><use href="#i-pdf"/></svg>PDF</a>`
+    ? `<a class="pdf" href="${dlUrl(p.id)}" data-pdf="${p.id}"><svg width="12" height="12" style="fill:currentColor"><use href="#i-pdf"/></svg>PDF</a>`
     : `<a href="#login?next=paper/${p.id}" class="lock-ico" title="${tx("Login to download","डाउनलोड हेतु लॉगिन करें")}">🔒 PDF</a>`;
   return `<div class="art"><div>
     <h6><a href="#paper/${p.id}">${esc(p.title)}</a></h6>
@@ -131,7 +160,7 @@ async function showPaper(id){
     let access;
     if(!p.has_file) access=`<div class="dl-box small">${tx("The full paper PDF will be available soon.","पूर्ण शोध पत्र PDF जल्द उपलब्ध होगी।")}</div>`;
     else if(canDownload) access=`<div class="dl-box"><div class="fw-bold mb-2" style="color:var(--navy)">📄 ${tx("Full paper","पूर्ण शोध पत्र")}</div>
-        <div class="d-flex flex-wrap gap-2"><a class="btn btn-brand" href="${dlUrl(p.id)}">⬇ ${tx("Download PDF","PDF डाउनलोड करें")}</a><a class="btn btn-outline-brand" href="${dlUrl(p.id,1)}" target="_blank" rel="noopener">${tx("Read online","ऑनलाइन पढ़ें")}</a></div></div>`;
+        <div class="d-flex flex-wrap gap-2"><a class="btn btn-brand" href="${dlUrl(p.id)}" data-pdf="${p.id}">⬇ ${tx("Download PDF","PDF डाउनलोड करें")}</a><a class="btn btn-outline-brand" href="${dlUrl(p.id,1)}" data-pdf="${p.id}" data-view="1">${tx("Read online","ऑनलाइन पढ़ें")}</a></div></div>`;
     else access=`<div class="locked"><div class="ghost" aria-hidden="true">${GHOST}</div><div class="over">
         <div class="big">🔒</div><h5 class="mt-2 mb-1">${tx("Full paper is for registered readers","पूर्ण शोध पत्र केवल पंजीकृत पाठकों के लिए")}</h5>
         <p class="small text-muted mb-3">${tx("Log in with your registered email to download the complete PDF. Registration is free.","पूरी PDF डाउनलोड करने के लिए अपने पंजीकृत ईमेल से लॉगिन करें। पंजीकरण निःशुल्क है।")}</p>
@@ -225,7 +254,7 @@ function drawAdmPapers(){
     <td><a href="#paper/${p.id}" target="_blank"><b>${esc(p.title)}</b></a><div class="text-muted">${esc(p.authors)}</div>${p.status==="draft"?'<span class="pill dr">draft</span>':""}${p.abstract?"":' <span class="pill no">no abstract</span>'}</td>
     <td class="text-nowrap">${esc([p.volume,p.issue_no?"No. "+p.issue_no:""].filter(Boolean).join(", "))}<div class="text-muted">${esc([p.period,p.year].filter(Boolean).join(" "))}</div></td>
     <td class="text-nowrap">${esc(p.pages)}</td>
-    <td>${p.has_file?`<a href="${dlUrl(p.id,1)}" target="_blank" class="pill ok">PDF ${fmtSize(p.file_size)}</a>`:'<span class="pill no">none</span>'}</td>
+    <td>${p.has_file?`<a href="${dlUrl(p.id,1)}" data-pdf="${p.id}" data-view="1" class="pill ok">PDF ${fmtSize(p.file_size)}</a>`:'<span class="pill no">none</span>'}</td>
     <td>${p.views} / ${p.downloads}</td>
     <td class="text-nowrap"><button class="btn btn-sm btn-sky" data-edit="${p.id}">Edit</button> <button class="btn btn-sm btn-outline-danger" data-del="${p.id}">Delete</button></td>
   </tr>`).join("") : `<tr><td colspan="7" class="text-muted p-3">No papers yet. Use “+ Upload paper”.</td></tr>`;
@@ -256,24 +285,45 @@ function resetPaperForm(){
 }
 $("#paperReset").onclick=resetPaperForm;
 $("#tabFormBtn").addEventListener("click",()=>{ if(PF.id.value && !confirm("Stop editing and start a new paper?")) return; if(PF.id.value) resetPaperForm(); });
-PF.addEventListener("submit",e=>{
+/* save: paper details as JSON, then the PDF in 3 MB parts (works on Vercel, which allows 4.5 MB per request) */
+const PART = 3*1024*1024;
+function sendPart(url, blob, onprog){
+  return new Promise((ok,fail)=>{
+    const x=new XMLHttpRequest(); x.open("PUT",url); x.setRequestHeader("Content-Type","application/octet-stream");
+    x.upload.onprogress=ev=>{ if(ev.lengthComputable) onprog(ev.loaded); };
+    x.onload=()=>{ let d={}; try{d=JSON.parse(x.responseText);}catch(e){} x.status<300 ? ok(d) : fail(new Error(d.error||("Upload failed ("+x.status+")"))); };
+    x.onerror=()=>fail(new Error("Upload failed. Check your internet connection."));
+    x.send(blob);
+  });
+}
+PF.addEventListener("submit",async e=>{
   e.preventDefault();
   if(!PF.title.value.trim()||!PF.authors.value.trim()){ toast("Title and author(s) are required."); return; }
-  const fd=new FormData(PF); const id=fd.get("id"); fd.delete("id");
-  if(!PF.pdf.files.length) fd.delete("pdf");
-  const xhr=new XMLHttpRequest(), bar=$("#upProg"), btn=$("#paperSave");
-  xhr.open(id?"PUT":"POST", id?`/api/admin/papers/${id}`:"/api/admin/papers");
-  bar.style.display="block"; bar.firstElementChild.style.width="0"; btn.disabled=true;
-  xhr.upload.onprogress=ev=>{ if(ev.lengthComputable) bar.firstElementChild.style.width=(ev.loaded/ev.total*100)+"%"; };
-  xhr.onload=()=>{
-    btn.disabled=false; bar.style.display="none";
-    let d={}; try{d=JSON.parse(xhr.responseText);}catch(x){}
-    if(xhr.status>=200 && xhr.status<300){ toast(id?"Paper updated.":"Paper uploaded and published. You can upload the next one."); resetPaperForm();
-      if(id) bootstrap.Tab.getOrCreateInstance(document.querySelector('[data-bs-target="#tabPapers"]')).show(); admPapers(); admStats(); loadCurrentIssue(); loadIssueList(); }
-    else toast(esc(d.error||("Upload failed ("+xhr.status+")")));
-  };
-  xhr.onerror=()=>{ btn.disabled=false; bar.style.display="none"; toast("Upload failed. Check your internet connection."); };
-  xhr.send(fd);
+  const fd=new FormData(PF), editId=fd.get("id"), file=PF.pdf.files[0];
+  fd.delete("id"); fd.delete("pdf");
+  if(file && !/\.pdf$/i.test(file.name)){ toast("Only PDF files can be uploaded."); return; }
+  const bar=$("#upProg"), btn=$("#paperSave"), fill=bar.firstElementChild;
+  bar.style.display="block"; fill.style.width="0"; btn.disabled=true;
+  let id=editId;
+  try{
+    const json=Object.fromEntries(fd);
+    if(id) await api(`/api/admin/papers/${id}`,{method:"PUT",json}); else id=(await api("/api/admin/papers",{json})).id;
+    if(file){
+      const upload=[...crypto.getRandomValues(new Uint8Array(12))].map(b=>b.toString(16).padStart(2,"0")).join("");
+      const total=Math.max(1,Math.ceil(file.size/PART));
+      for(let i=0;i<total;i++){
+        await sendPart(`/api/admin/papers/${id}/pdf?upload=${upload}&part=${i}&total=${total}&name=${encodeURIComponent(file.name)}`,
+          file.slice(i*PART,(i+1)*PART), n=>fill.style.width=((i*PART+n)/file.size*100)+"%");
+      }
+    }
+    fill.style.width="100%";
+    toast(editId?"Paper updated.":"Paper uploaded and published. You can upload the next one."); resetPaperForm();
+    if(editId) bootstrap.Tab.getOrCreateInstance(document.querySelector('[data-bs-target="#tabPapers"]')).show();
+  }catch(err){
+    toast(esc(err.message) + (!editId && id ? " The details were saved; open the paper with Edit to add the PDF again." : ""));
+  }
+  btn.disabled=false; bar.style.display="none";
+  admPapers(); admStats(); loadCurrentIssue(); loadIssueList();
 });
 
 async function admUsers(){

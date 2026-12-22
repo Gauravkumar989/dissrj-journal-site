@@ -68,32 +68,54 @@ Choose **Draft (hidden)** to keep a paper hidden until you are ready.
 Until one is set (`SMS_PROVIDER=console`), no SMS is sent: the OTP is printed in the server log instead. Use that only for testing.
 Indian SMS rules (DLT) may require the SMS service to approve your sender name and template first.
 
-## 4. Put it on the internet (hosting)
+## 4. Put it on the internet with Vercel (recommended)
 
-The site needs a host that **runs Node.js and keeps files on disk** (for the database and the PDFs):
-- a VPS (Hostinger VPS, DigitalOcean, AWS Lightsail, …), or
-- shared hosting that has a "Node.js app" option (for example Hostinger Business / cPanel "Setup Node.js App"), or
-- Render or Railway **with a persistent disk**.
+Everything (papers, PDFs, readers, editors, settings) is kept in a **Postgres database**, so the site runs on Vercel.
+PDFs are sent in 3 MB parts, so files of any size up to `MAX_UPLOAD_MB` (default 25 MB) work within Vercel's 4.5 MB request limit.
 
-⚠️ **Vercel and Netlify will not work** for this version. They do not keep uploaded files.
+1. **Import the project.** On [vercel.com](https://vercel.com) choose **Add New → Project**, pick this GitHub repository and click **Deploy**. Keep the default settings: `vercel.json` already tells Vercel what to do.
+2. **Add the database.** Open the project → **Storage** → **Create Database** → **Neon** (Postgres, free plan available) → connect it to this project. This sets `DATABASE_URL` for you.
+3. **Add the settings.** Open **Settings → Environment Variables** and add:
 
-On the server:
-1. Upload this whole folder, **except** `node_modules` and `data`.
-2. Run `npm install`, create `.env` (step 1), then `npm run seed` once.
+   | Name | Value |
+   |---|---|
+   | `ADMIN_ID` | your editor ID (e.g. `admin`) |
+   | `ADMIN_PASSWORD` | a strong password (used only to create the first editor account) |
+   | `SESSION_SECRET` | any long random text (optional; keeps logins valid across deploys) |
+   | `OWNER_PHONE` | `8950296360` |
+   | `SMS_PROVIDER` | `fast2sms` or `msg91` (leave out to test; the OTP then appears in Vercel's **Logs**) |
+   | `SMS_API_KEY` | your SMS service API key |
+   | `SMS_TEMPLATE_ID` | MSG91 only |
+
+4. **Redeploy.** Open **Deployments**, click **⋯** on the latest one, then **Redeploy**. The site is live at `your-project.vercel.app`. Add your own domain in **Settings → Domains**.
+5. **Load the January – March 2026 papers** (once). Either upload them one by one in the Editor Panel, or, on your computer:
+   - copy the database address from Vercel (**Storage → your database → .env.local** tab, `DATABASE_URL`) into your `.env` file,
+   - put the PDFs in `seed/pdfs/`,
+   - run `npm install` and then `npm run seed`.
+
+Good to know about Vercel:
+- The free **Hobby** plan is meant for non-commercial sites. If the journal earns money (for example publication fees), Vercel's terms ask for the **Pro** plan.
+- Neon's free plan stores 0.5 GB, enough for a few hundred papers of about 1 MB each. Upgrade in Neon when you need more.
+- `npm start` is not used on Vercel. Vercel runs `api/index.js`, which loads `server.js`, and serves `public/` directly.
+
+### Other hosts (VPS, Hostinger Node.js app, Render, Railway)
+
+1. Create a Postgres database (Neon, Supabase, or your host's) and put its address in `.env` as `DATABASE_URL`.
+2. Run `npm install`, fill in `.env` (step 1), then `npm run seed` once.
 3. Start it with `npm start`. On a VPS, `pm2 start server.js --name dissrj` keeps it running.
 4. Use **https** and set `COOKIE_SECURE=true` in `.env`.
 
+Without `DATABASE_URL`, the site uses a built-in Postgres (PGlite) that keeps everything in the `data/` folder. That is meant for trying the site on your own computer.
+
 ## 5. Backups (important)
 
-Everything lives in the **`data/` folder**:
-- `data/dissrj.db`: papers, readers and the download log
-- `data/papers/`: the uploaded PDFs
-
-Copy the `data/` folder somewhere safe regularly. If you lose it, the uploaded papers and reader accounts are gone.
+Everything is in the database, PDFs included.
+- **Neon:** the Neon dashboard keeps restore points (branches / point-in-time restore). You can also download a copy with `pg_dump "<DATABASE_URL>" > backup.sql`.
+- **On your own computer:** copy the `data/` folder.
 
 ## 6. Good to know
 
-- PDFs are stored outside the public folder. Nobody can open them with a direct link; every download checks the login first.
+- PDFs are stored in the database, not in a public folder. Nobody can open them with a direct link; every download checks the login first.
 - Passwords are stored encrypted (scrypt), never as plain text.
 - After 10 wrong passwords, logins from that address are paused for 15 minutes.
 - **Forgot password:** readers are told to contact you on WhatsApp. You set a new password for them in **Editor Panel → Readers → Reset password**.
@@ -103,12 +125,15 @@ Copy the `data/` folder somewhere safe regularly. If you lose it, the uploaded p
 ## Files
 
 ```
-server.js            the server: database, logins, upload, protected downloads
+server.js            the server: logins, papers, protected downloads, OTP, editors
+db.js                database connection: Postgres (DATABASE_URL) or built-in PGlite
+api/index.js         Vercel entry (loads server.js)
+vercel.json          Vercel settings
 public/index.html    your website (your original page + the new pages)
 seed/                Jan–Mar 2026 issue: papers.json (+ PDFs you add in seed/pdfs/); seed.js imports them
 tools/               used to build index.html and the seed data (you don't need these to run the site)
 .env.example         settings template → copy to .env
-data/                created automatically: database + uploaded PDFs (BACK THIS UP)
+data/                only without DATABASE_URL: the built-in database (BACK THIS UP)
 ```
 
 If you edit `tools/app.js` or `tools/build_index.py`, rebuild the page with `python3 tools/build_index.py`.

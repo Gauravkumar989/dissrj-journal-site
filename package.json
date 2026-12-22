@@ -1,16 +1,16 @@
 {
   "name": "dissrj-website",
   "version": "1.0.0",
-  "description": "DISSRJ journal website with paper database, reader login and admin upload",
+  "description": "DISSRJ journal website: papers database, reader login, editor panel (Node + Postgres, runs on Vercel)",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
     "seed": "node seed/seed.js"
   },
   "dependencies": {
-    "better-sqlite3": "^13.2.0",
+    "@electric-sql/pglite": "^0.6.4",
     "express": "^4.22.3",
-    "multer": "^2.5.0"
+    "pg": "^8.23.1"
   },
   "engines": {
     "node": ">=18"

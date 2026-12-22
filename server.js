@@ -1,84 +1,93 @@
 /* =========================================================
    DISSRJ website server
    - serves public/index.html
-   - SQLite database: papers, readers (users), admins, downloads
-   - admin (ID + password) uploads papers
+   - PostgreSQL database: papers (with their PDFs), readers, editors, downloads
+   - editors (ID + password) upload papers
    - registered readers (email + password) download full PDFs
    - everyone else sees paper details up to the abstract only
+   Runs on a normal Node host (npm start) and on Vercel (api/index.js).
    ========================================================= */
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const express = require("express");
-const multer = require("multer");
-const Database = require("better-sqlite3");
+const { connect } = require("./db");
 
 /* ---------- settings (.env) ---------- */
 loadEnv(path.join(__dirname, ".env"));
 const PORT = Number(process.env.PORT || 3000);
 const DATA_DIR = path.resolve(__dirname, process.env.DATA_DIR || "data");
-const PAPER_DIR = path.join(DATA_DIR, "papers");          // PDFs live here, NOT in public/
 const MAX_MB = Number(process.env.MAX_UPLOAD_MB || 25);
-fs.mkdirSync(PAPER_DIR, { recursive: true });
-
-const SECRET = process.env.SESSION_SECRET || getOrCreateSecret(path.join(DATA_DIR, "secret.key"));
-const COOKIE_SECURE = process.env.COOKIE_SECURE === "true";
+const CHUNK = 3 * 1024 * 1024;               // PDFs are stored and sent in 3 MB parts (Vercel allows 4.5 MB per request)
+const COOKIE_SECURE = process.env.COOKIE_SECURE === "true" || !!process.env.VERCEL;
 /* the chief editor's authorized mobile: OTPs for login changes go only here */
 const OWNER_PHONE = String(process.env.OWNER_PHONE || "8950296360").replace(/\D/g, "").slice(-10);
+const NOW = `to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS')`;
+const NUM = col => `NULLIF(regexp_replace(${col},'[^0-9]','','g'),'')::int`;
+const ORDER = `ORDER BY ${NUM("year")} DESC NULLS LAST, ${NUM("issue_no")} DESC NULLS LAST, sort_order, id`;
 
-/* ---------- database ---------- */
-const db = new Database(path.join(DATA_DIR, "dissrj.db"));
-db.pragma("journal_mode = WAL");
-db.pragma("foreign_keys = ON");
-db.exec(`
-CREATE TABLE IF NOT EXISTS admins(
-  id INTEGER PRIMARY KEY, username TEXT UNIQUE NOT NULL COLLATE NOCASE,
-  password_hash TEXT NOT NULL, created_at TEXT DEFAULT (datetime('now')));
-CREATE TABLE IF NOT EXISTS users(
-  id INTEGER PRIMARY KEY, name TEXT NOT NULL, email TEXT UNIQUE NOT NULL COLLATE NOCASE,
-  password_hash TEXT NOT NULL, institution TEXT DEFAULT '', phone TEXT DEFAULT '',
-  status TEXT NOT NULL DEFAULT 'active', created_at TEXT DEFAULT (datetime('now')), last_login TEXT);
-CREATE TABLE IF NOT EXISTS papers(
-  id INTEGER PRIMARY KEY,
-  title TEXT NOT NULL, authors TEXT NOT NULL, affiliation TEXT DEFAULT '',
-  abstract TEXT DEFAULT '', keywords TEXT DEFAULT '',
-  subject TEXT DEFAULT '', language TEXT DEFAULT 'English', paper_type TEXT DEFAULT 'Research Paper',
-  volume TEXT DEFAULT '', issue_no TEXT DEFAULT '', period TEXT DEFAULT '', year TEXT DEFAULT '',
-  pages TEXT DEFAULT '', doi TEXT DEFAULT '', sort_order INTEGER DEFAULT 0,
-  status TEXT NOT NULL DEFAULT 'published',
-  file_name TEXT, original_name TEXT, file_size INTEGER DEFAULT 0,
-  views INTEGER DEFAULT 0, downloads INTEGER DEFAULT 0,
-  created_at TEXT DEFAULT (datetime('now')), updated_at TEXT DEFAULT (datetime('now')));
-CREATE TABLE IF NOT EXISTS downloads(
-  id INTEGER PRIMARY KEY, paper_id INTEGER REFERENCES papers(id) ON DELETE CASCADE,
-  user_id INTEGER REFERENCES users(id) ON DELETE SET NULL, who TEXT, ip TEXT,
-  at TEXT DEFAULT (datetime('now')));
-`);
+let db, SECRET;
 
-/* first admin comes from .env (ADMIN_ID / ADMIN_PASSWORD) */
-if (!db.prepare("SELECT 1 FROM admins").get()) {
-  const id = process.env.ADMIN_ID, pw = process.env.ADMIN_PASSWORD;
-  if (!id || !pw) {
-    console.error("\n  ✖ No admin account yet. Put ADMIN_ID and ADMIN_PASSWORD in the .env file, then start again.\n");
-    process.exit(1);
-  }
-  db.prepare("INSERT INTO admins(username,password_hash) VALUES(?,?)").run(id, hashPassword(pw));
-  console.log(`  ✔ Chief editor account "${id}" created. You can now remove ADMIN_PASSWORD from .env.`);
-}
-
-/* ---------- editor roles, OTP and site settings (added later; safe to run on old databases) ---------- */
-{
-  const cols = db.prepare("PRAGMA table_info(admins)").all().map(c => c.name);
-  if (!cols.includes("role")) db.exec("ALTER TABLE admins ADD COLUMN role TEXT NOT NULL DEFAULT 'editor'");
-  if (!cols.includes("name")) db.exec("ALTER TABLE admins ADD COLUMN name TEXT DEFAULT ''");
-  // the first account is the chief editor (owner); others are editor members
-  if (!db.prepare("SELECT 1 FROM admins WHERE role='owner'").get())
-    db.prepare("UPDATE admins SET role='owner' WHERE id=(SELECT MIN(id) FROM admins)").run();
-  db.exec(`
+/* ---------- database set-up (runs once per start) ---------- */
+async function init() {
+  if (!process.env.DATABASE_URL && !process.env.POSTGRES_URL) fs.mkdirSync(DATA_DIR, { recursive: true });
+  db = await connect(DATA_DIR);
+  await db.exec(`
+  CREATE TABLE IF NOT EXISTS admins(
+    id SERIAL PRIMARY KEY, username TEXT NOT NULL, password_hash TEXT NOT NULL,
+    name TEXT DEFAULT '', role TEXT NOT NULL DEFAULT 'editor', unlocked_until BIGINT DEFAULT 0,
+    created_at TEXT DEFAULT ${NOW});
+  CREATE UNIQUE INDEX IF NOT EXISTS admins_username ON admins(lower(username));
+  CREATE TABLE IF NOT EXISTS users(
+    id SERIAL PRIMARY KEY, name TEXT NOT NULL, email TEXT NOT NULL,
+    password_hash TEXT NOT NULL, institution TEXT DEFAULT '', phone TEXT DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'active', created_at TEXT DEFAULT ${NOW}, last_login TEXT);
+  CREATE UNIQUE INDEX IF NOT EXISTS users_email ON users(lower(email));
+  CREATE TABLE IF NOT EXISTS papers(
+    id SERIAL PRIMARY KEY,
+    title TEXT NOT NULL, authors TEXT NOT NULL, affiliation TEXT DEFAULT '',
+    abstract TEXT DEFAULT '', keywords TEXT DEFAULT '',
+    subject TEXT DEFAULT '', language TEXT DEFAULT 'English', paper_type TEXT DEFAULT 'Research Paper',
+    volume TEXT DEFAULT '', issue_no TEXT DEFAULT '', period TEXT DEFAULT '', year TEXT DEFAULT '',
+    pages TEXT DEFAULT '', doi TEXT DEFAULT '', sort_order INTEGER DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'published',
+    file_upload TEXT, original_name TEXT, file_size INTEGER DEFAULT 0,
+    views INTEGER DEFAULT 0, downloads INTEGER DEFAULT 0,
+    created_at TEXT DEFAULT ${NOW}, updated_at TEXT DEFAULT ${NOW});
+  CREATE TABLE IF NOT EXISTS pdf_parts(
+    paper_id INTEGER NOT NULL REFERENCES papers(id) ON DELETE CASCADE, upload TEXT NOT NULL,
+    part INTEGER NOT NULL, data BYTEA NOT NULL, created BIGINT NOT NULL,
+    PRIMARY KEY(paper_id, upload, part));
+  CREATE TABLE IF NOT EXISTS downloads(
+    id SERIAL PRIMARY KEY, paper_id INTEGER REFERENCES papers(id) ON DELETE CASCADE,
+    user_id INTEGER REFERENCES users(id) ON DELETE SET NULL, who TEXT, ip TEXT, at TEXT DEFAULT ${NOW});
   CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
-  CREATE TABLE IF NOT EXISTS otps(id INTEGER PRIMARY KEY, purpose TEXT NOT NULL, code_hash TEXT NOT NULL,
-    expires INTEGER NOT NULL, tries INTEGER DEFAULT 0, used INTEGER DEFAULT 0, created INTEGER NOT NULL);`);
+  CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS otps(id SERIAL PRIMARY KEY, purpose TEXT NOT NULL, code_hash TEXT NOT NULL,
+    expires BIGINT NOT NULL, tries INTEGER DEFAULT 0, used INTEGER DEFAULT 0, created BIGINT NOT NULL);
+  CREATE TABLE IF NOT EXISTS throttle(key TEXT PRIMARY KEY, n INTEGER NOT NULL, until BIGINT NOT NULL);
+  `);
+
+  /* key that signs login cookies: SESSION_SECRET, or one made once and kept in the database */
+  SECRET = process.env.SESSION_SECRET;
+  if (!SECRET) {
+    await db.run("INSERT INTO meta(key,value) VALUES('secret',?) ON CONFLICT(key) DO NOTHING", crypto.randomBytes(48).toString("hex"));
+    SECRET = (await db.get("SELECT value FROM meta WHERE key='secret'")).value;
+  }
+
+  /* first editor (the chief editor) comes from ADMIN_ID / ADMIN_PASSWORD */
+  if (!(await db.get("SELECT 1 AS x FROM admins LIMIT 1"))) {
+    const id = process.env.ADMIN_ID, pw = process.env.ADMIN_PASSWORD;
+    if (!id || !pw) throw new Error("No editor account yet. Set ADMIN_ID and ADMIN_PASSWORD (in the .env file, or on Vercel in Settings → Environment Variables), then start again.");
+    await db.run("INSERT INTO admins(username,password_hash,role) VALUES(?,?,'owner') ON CONFLICT DO NOTHING", id, hashPassword(pw));
+    console.log(`  ✔ Chief editor account "${id}" created. You can now remove ADMIN_PASSWORD.`);
+  }
+  await db.run(`UPDATE admins SET role='owner' WHERE id=(SELECT MIN(id) FROM admins)
+    AND NOT EXISTS(SELECT 1 FROM admins WHERE role='owner')`);
+  return db;
 }
+/* start once; if two copies start together on a fresh database, the second try succeeds */
+const ready = init().catch(() => new Promise(r => setTimeout(r, 1500)).then(init));
 
 /* ---------- helpers ---------- */
 function loadEnv(file) {
@@ -87,11 +96,6 @@ function loadEnv(file) {
     const m = line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)\s*$/);
     if (m && process.env[m[1]] === undefined) process.env[m[1]] = m[2].replace(/^(['"])(.*)\1$/, "$2");
   }
-}
-function getOrCreateSecret(file) {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  if (!fs.existsSync(file)) fs.writeFileSync(file, crypto.randomBytes(48).toString("hex"), { mode: 0o600 });
-  return fs.readFileSync(file, "utf8").trim();
 }
 function hashPassword(pw) {
   const salt = crypto.randomBytes(16);
@@ -133,36 +137,38 @@ function setCookie(res, name, value, days) {
 const clearCookie = (res, name) => setCookie(res, name, "", 0);
 const clean = (v, max = 500) => String(v ?? "").trim().slice(0, max);
 const emailOk = e => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(e);
+const toId = v => { const n = Number(v); return Number.isInteger(n) && n > 0 && n < 2 ** 31 ? n : 0; };
+/* lets route handlers be async: errors go to the error handler at the bottom */
+const h = fn => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
 /* who is logged in */
-function currentUser(req) {
+async function currentUser(req) {
   const p = readToken(cookies(req).dissrj_user);
   if (!p || p.role !== "user") return null;
-  const u = db.prepare("SELECT id,name,email,institution,phone,status FROM users WHERE id=?").get(p.id);
+  const u = await db.get("SELECT id,name,email,institution,phone,status FROM users WHERE id=?", p.id);
   return u && u.status === "active" ? u : null;
 }
-function currentAdmin(req) {
+async function currentAdmin(req) {
   const p = readToken(cookies(req).dissrj_admin);
   if (!p || p.role !== "admin") return null;
-  return db.prepare("SELECT id,username,name,role FROM admins WHERE id=?").get(p.id) || null;
+  return (await db.get("SELECT id,username,name,role,unlocked_until FROM admins WHERE id=?", p.id)) || null;
 }
-function needAdmin(req, res, next) {
-  const a = currentAdmin(req);
+const needAdmin = h(async (req, res, next) => {
+  const a = await currentAdmin(req);
   if (!a) return res.status(401).json({ error: "Editor login required." });
   req.admin = a; next();
-}
-
-function needOwner(req, res, next) {
-  const a = currentAdmin(req);
+});
+const needOwner = h(async (req, res, next) => {
+  const a = await currentAdmin(req);
   if (!a) return res.status(401).json({ error: "Editor login required." });
   if (a.role !== "owner") return res.status(403).json({ error: "Only the chief editor can do this." });
   req.admin = a; next();
-}
+});
 /* owner actions also need a fresh OTP check (unlocked for 10 minutes) */
-const unlocked = new Map();
+const unlockLeft = a => Math.max(0, Number(a.unlocked_until || 0) - Date.now());
 function needUnlocked(req, res, next) {
   needOwner(req, res, () => {
-    if ((unlocked.get(req.admin.id) || 0) > Date.now()) return next();
+    if (unlockLeft(req.admin) > 0) return next();
     res.status(403).json({ error: "Please verify with the OTP sent to the registered mobile first.", locked: true });
   });
 }
@@ -187,295 +193,301 @@ async function sendSms(code) {
     return;
   }
   // no SMS service set up yet: the code is printed in the server log instead
-  console.log(`  [OTP] ${code} for ${phoneHint()}  (SMS_PROVIDER not set in .env, so no SMS was sent)`);
+  console.log(`  [OTP] ${code} for ${phoneHint()}  (SMS_PROVIDER not set, so no SMS was sent)`);
 }
-const otpTimes = [];
 async function issueOtp(purpose) {
   const now = Date.now();
-  while (otpTimes.length && now - otpTimes[0] > 3600e3) otpTimes.shift();
-  if (otpTimes.length && now - otpTimes[otpTimes.length - 1] < 60e3) return { status: 429, error: "Please wait one minute before asking for another OTP." };
-  if (otpTimes.length >= 6) return { status: 429, error: "Too many OTPs this hour. Please try again later." };
+  const s = await db.get("SELECT MAX(created) AS last, COUNT(*)::int AS n FROM otps WHERE created > ?", now - 3600e3);
+  if (s.last && now - Number(s.last) < 60e3) return { status: 429, error: "Please wait one minute before asking for another OTP." };
+  if (s.n >= 6) return { status: 429, error: "Too many OTPs this hour. Please try again later." };
   const code = String(crypto.randomInt(100000, 1000000));
   try { await sendSms(code); }
-  catch (e) { console.error("  ✖ OTP SMS failed:", e.message); return { status: 502, error: "Could not send the OTP SMS. Check the SMS settings in the .env file." }; }
-  otpTimes.push(now);
-  db.prepare("UPDATE otps SET used=1 WHERE purpose=? AND used=0").run(purpose);
-  db.prepare("INSERT INTO otps(purpose,code_hash,expires,created) VALUES(?,?,?,?)").run(purpose, otpHash(code), now + 5 * 60e3, now);
+  catch (e) { console.error("  ✖ OTP SMS failed:", e.message); return { status: 502, error: "Could not send the OTP SMS. Check the SMS settings (SMS_PROVIDER, SMS_API_KEY)." }; }
+  await db.run("UPDATE otps SET used=1 WHERE purpose=? AND used=0", purpose);
+  await db.run("INSERT INTO otps(purpose,code_hash,expires,created) VALUES(?,?,?,?)", purpose, otpHash(code), now + 5 * 60e3, now);
+  await db.run("DELETE FROM otps WHERE created < ?", now - 7 * 864e5);
   return { sent: true, to: phoneHint() };
 }
-function useOtp(purpose, code) {
-  const o = db.prepare("SELECT * FROM otps WHERE purpose=? AND used=0 ORDER BY id DESC LIMIT 1").get(purpose);
-  if (!o || o.expires < Date.now()) return "The OTP has expired. Please ask for a new one.";
-  if (o.tries >= 5) { db.prepare("UPDATE otps SET used=1 WHERE id=?").run(o.id); return "Too many wrong tries. Please ask for a new OTP."; }
+async function useOtp(purpose, code) {
+  const o = await db.get("SELECT * FROM otps WHERE purpose=? AND used=0 ORDER BY id DESC LIMIT 1", purpose);
+  if (!o || Number(o.expires) < Date.now()) return "The OTP has expired. Please ask for a new one.";
+  if (o.tries >= 5) { await db.run("UPDATE otps SET used=1 WHERE id=?", o.id); return "Too many wrong tries. Please ask for a new OTP."; }
   const given = otpHash(String(code || "").replace(/\D/g, ""));
   if (!crypto.timingSafeEqual(Buffer.from(given), Buffer.from(o.code_hash))) {
-    db.prepare("UPDATE otps SET tries=tries+1 WHERE id=?").run(o.id); return "Wrong OTP.";
+    await db.run("UPDATE otps SET tries=tries+1 WHERE id=?", o.id); return "Wrong OTP.";
   }
-  db.prepare("UPDATE otps SET used=1 WHERE id=?").run(o.id);
+  await db.run("UPDATE otps SET used=1 WHERE id=?", o.id);
   return null;
 }
 
-/* simple login throttle: 10 wrong tries per 15 min per IP */
-const tries = new Map();
-function throttle(key) {
-  const now = Date.now(), t = tries.get(key) || { n: 0, until: now + 15 * 60e3 };
-  if (now > t.until) { t.n = 0; t.until = now + 15 * 60e3; }
-  return { blocked: t.n >= 10, fail() { t.n++; tries.set(key, t); }, ok() { tries.delete(key); } };
+/* login throttle: 10 wrong tries per 15 min per IP (kept in the database, so it works on Vercel too) */
+async function throttle(key) {
+  const now = Date.now();
+  let t = await db.get("SELECT n, until FROM throttle WHERE key=?", key);
+  if (!t || Number(t.until) < now) t = { n: 0, until: now + 15 * 60e3 };
+  return {
+    blocked: t.n >= 10,
+    fail: () => db.run("INSERT INTO throttle(key,n,until) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET n=excluded.n, until=excluded.until", key, t.n + 1, Number(t.until)),
+    ok: () => db.run("DELETE FROM throttle WHERE key=?", key),
+  };
 }
 
-/* paper fields a visitor may see (never the stored file name) */
+/* paper fields a visitor may see */
+const HAS_FILE = "CASE WHEN file_upload IS NOT NULL AND file_size>0 THEN 1 ELSE 0 END AS has_file";
 const PUBLIC_COLS = `id,title,authors,affiliation,abstract,keywords,subject,language,paper_type,
-  volume,issue_no,period,year,pages,doi,sort_order,views,downloads,created_at,
-  CASE WHEN file_name IS NULL THEN 0 ELSE 1 END AS has_file`;
+  volume,issue_no,period,year,pages,doi,sort_order,views,downloads,created_at,file_size,${HAS_FILE}`;
 const PAPER_FIELDS = ["title", "authors", "affiliation", "abstract", "keywords", "subject", "language",
   "paper_type", "volume", "issue_no", "period", "year", "pages", "doi", "sort_order", "status"];
+const niceName = p => "DISSRJ_" + (p.title.replace(/[^\w\s-]+/g, "").trim().replace(/\s+/g, "_").slice(0, 80) || "paper") + ".pdf";
 
 /* ---------- app ---------- */
 const app = express();
 app.disable("x-powered-by");
 app.set("trust proxy", true);
-app.use(express.json({ limit: "1mb" }));
 app.use((req, res, next) => { res.set("X-Content-Type-Options", "nosniff"); next(); });
+/* wait for the database before answering */
+app.use((req, res, next) => ready.then(() => next(), e => {
+  console.error("  ✖", e.message);
+  if (req.path.startsWith("/api/")) return res.status(503).json({ error: "The website is not set up yet: " + e.message });
+  next();
+}));
+app.use(express.json({ limit: "1mb" }));
 
 /* ===== reader accounts ===== */
-app.post("/api/auth/register", (req, res) => {
+app.post("/api/auth/register", h(async (req, res) => {
   const name = clean(req.body.name, 120), email = clean(req.body.email, 200).toLowerCase();
   const password = String(req.body.password || "");
   if (!name || !emailOk(email)) return res.status(400).json({ error: "Please enter your name and a valid email." });
   if (password.length < 6) return res.status(400).json({ error: "Password must be at least 6 characters." });
-  if (db.prepare("SELECT 1 FROM users WHERE email=?").get(email))
+  if (await db.get("SELECT 1 AS x FROM users WHERE lower(email)=?", email))
     return res.status(409).json({ error: "This email is already registered. Please log in." });
-  const r = db.prepare("INSERT INTO users(name,email,password_hash,institution,phone) VALUES(?,?,?,?,?)")
-    .run(name, email, hashPassword(password), clean(req.body.institution, 200), clean(req.body.phone, 30));
-  setCookie(res, "dissrj_user", makeToken({ role: "user", id: r.lastInsertRowid }, 30), 30);
-  res.json({ user: { id: r.lastInsertRowid, name, email } });
-});
+  const { row } = await db.run("INSERT INTO users(name,email,password_hash,institution,phone) VALUES(?,?,?,?,?) RETURNING id",
+    name, email, hashPassword(password), clean(req.body.institution, 200), clean(req.body.phone, 30));
+  setCookie(res, "dissrj_user", makeToken({ role: "user", id: row.id }, 30), 30);
+  res.json({ user: { id: row.id, name, email } });
+}));
 
-app.post("/api/auth/login", (req, res) => {
+app.post("/api/auth/login", h(async (req, res) => {
   const email = clean(req.body.email, 200).toLowerCase(), password = String(req.body.password || "");
-  const th = throttle("u:" + req.ip);
+  const th = await throttle("u:" + req.ip);
   if (th.blocked) return res.status(429).json({ error: "Too many attempts. Please try again in 15 minutes." });
-  const u = db.prepare("SELECT * FROM users WHERE email=?").get(email);
-  if (!u || !checkPassword(password, u.password_hash)) { th.fail(); return res.status(401).json({ error: "Wrong email or password." }); }
+  const u = await db.get("SELECT * FROM users WHERE lower(email)=?", email);
+  if (!u || !checkPassword(password, u.password_hash)) { await th.fail(); return res.status(401).json({ error: "Wrong email or password." }); }
   if (u.status !== "active") return res.status(403).json({ error: "Your account is blocked. Please contact the editor." });
-  th.ok();
-  db.prepare("UPDATE users SET last_login=datetime('now') WHERE id=?").run(u.id);
+  await th.ok();
+  await db.run(`UPDATE users SET last_login=${NOW} WHERE id=?`, u.id);
   setCookie(res, "dissrj_user", makeToken({ role: "user", id: u.id }, 30), 30);
   res.json({ user: { id: u.id, name: u.name, email: u.email } });
-});
+}));
 
 app.post("/api/auth/logout", (req, res) => { clearCookie(res, "dissrj_user"); res.json({ ok: true }); });
-app.get("/api/auth/me", (req, res) => res.json({ user: currentUser(req), admin: !!currentAdmin(req) }));
+app.get("/api/auth/me", h(async (req, res) => res.json({ user: await currentUser(req), admin: !!(await currentAdmin(req)) })));
 
-app.post("/api/auth/password", (req, res) => {
-  const u = currentUser(req);
+app.post("/api/auth/password", h(async (req, res) => {
+  const u = await currentUser(req);
   if (!u) return res.status(401).json({ error: "Please log in." });
-  const row = db.prepare("SELECT password_hash FROM users WHERE id=?").get(u.id);
+  const row = await db.get("SELECT password_hash FROM users WHERE id=?", u.id);
   if (!checkPassword(req.body.current || "", row.password_hash)) return res.status(400).json({ error: "Current password is wrong." });
   if (String(req.body.password || "").length < 6) return res.status(400).json({ error: "New password must be at least 6 characters." });
-  db.prepare("UPDATE users SET password_hash=? WHERE id=?").run(hashPassword(req.body.password), u.id);
+  await db.run("UPDATE users SET password_hash=? WHERE id=?", hashPassword(req.body.password), u.id);
   res.json({ ok: true });
-});
+}));
 
 /* ===== public paper data (abstract only, no file) ===== */
-app.get("/api/papers", (req, res) => {
+app.get("/api/papers", h(async (req, res) => {
   const where = ["status='published'"], args = [];
   if (req.query.q) {
-    where.push("(title LIKE ? OR authors LIKE ? OR keywords LIKE ? OR abstract LIKE ?)");
-    const q = `%${clean(req.query.q, 100)}%`; args.push(q, q, q, q);
+    where.push("(title ILIKE ? OR authors ILIKE ? OR keywords ILIKE ? OR abstract ILIKE ?)");
+    const q = `%${clean(req.query.q, 100).replace(/[\\%_]/g, "\\$&")}%`; args.push(q, q, q, q);
   }
   if (req.query.volume) { where.push("volume=?"); args.push(clean(req.query.volume)); }
   if (req.query.issue) { where.push("issue_no=?"); args.push(clean(req.query.issue)); }
   if (req.query.subject) { where.push("subject=?"); args.push(clean(req.query.subject)); }
-  const rows = db.prepare(`SELECT ${PUBLIC_COLS} FROM papers WHERE ${where.join(" AND ")}
-    ORDER BY CAST(year AS INTEGER) DESC, CAST(issue_no AS INTEGER) DESC, sort_order, id`).all(...args);
-  res.json({ papers: rows });
-});
+  res.json({ papers: await db.all(`SELECT ${PUBLIC_COLS} FROM papers WHERE ${where.join(" AND ")} ${ORDER}`, ...args) });
+}));
 
-app.get("/api/issues", (req, res) => {
-  res.json({ issues: db.prepare(`SELECT volume, issue_no, period, year, COUNT(*) AS count
+app.get("/api/issues", h(async (req, res) => {
+  res.json({ issues: await db.all(`SELECT volume, issue_no, period, year, COUNT(*)::int AS count
     FROM papers WHERE status='published' GROUP BY volume, issue_no, period, year
-    ORDER BY CAST(year AS INTEGER) DESC, CAST(issue_no AS INTEGER) DESC`).all() });
-});
+    ORDER BY ${NUM("year")} DESC NULLS LAST, ${NUM("issue_no")} DESC NULLS LAST`) });
+}));
 
-app.get("/api/papers/:id", (req, res) => {
-  const p = db.prepare(`SELECT ${PUBLIC_COLS} FROM papers WHERE id=? AND status='published'`).get(req.params.id);
+app.get("/api/papers/:id", h(async (req, res) => {
+  const id = toId(req.params.id);
+  const p = id && await db.get(`SELECT ${PUBLIC_COLS} FROM papers WHERE id=? AND status='published'`, id);
   if (!p) return res.status(404).json({ error: "Paper not found." });
-  db.prepare("UPDATE papers SET views=views+1 WHERE id=?").run(p.id);
-  res.json({ paper: p, canDownload: !!(currentUser(req) || currentAdmin(req)) });
-});
+  await db.run("UPDATE papers SET views=views+1 WHERE id=?", p.id);
+  res.json({ paper: p, canDownload: !!((await currentUser(req)) || (await currentAdmin(req))) });
+}));
 
-/* ===== full paper: registered readers (or admin) only ===== */
-app.get("/api/papers/:id/download", (req, res) => {
-  const user = currentUser(req), admin = currentAdmin(req);
-  const p = db.prepare("SELECT * FROM papers WHERE id=?").get(req.params.id);
-  if (!p || (p.status !== "published" && !admin)) return res.status(404).send("Paper not found.");
-  if (!user && !admin) return res.redirect(`/#login?next=paper/${p.id}`);
-  const file = p.file_name && path.join(PAPER_DIR, path.basename(p.file_name));
-  if (!file || !fs.existsSync(file)) return res.status(404).send("The PDF for this paper has not been uploaded yet.");
-  if (user) {
-    db.prepare("INSERT INTO downloads(paper_id,user_id,who,ip) VALUES(?,?,?,?)").run(p.id, user.id, user.email, req.ip);
-    db.prepare("UPDATE papers SET downloads=downloads+1 WHERE id=?").run(p.id);
-  }
-  const nice = (p.title.replace(/[^\w\s-]+/g, "").trim().replace(/\s+/g, "_").slice(0, 80) || "paper") + ".pdf";
+/* ===== full paper: registered readers (or editors) only ===== */
+async function paperForReader(req, res) {
+  const user = await currentUser(req), admin = await currentAdmin(req);
+  const id = toId(req.params.id);
+  const p = id && await db.get("SELECT id,title,status,file_upload,file_size,original_name FROM papers WHERE id=?", id);
+  if (!p || (p.status !== "published" && !admin)) { res.status(404).json({ error: "Paper not found." }); return null; }
+  if (!user && !admin) { res.status(401).json({ error: "Please log in with your registered email to download.", login: `/#login?next=paper/${p.id}` }); return null; }
+  if (!p.file_upload) { res.status(404).json({ error: "The PDF for this paper has not been uploaded yet." }); return null; }
+  return { p, user };
+}
+async function logDownload(p, user, req) {
+  if (!user) return;
+  await db.run("INSERT INTO downloads(paper_id,user_id,who,ip) VALUES(?,?,?,?)", p.id, user.id, user.email, req.ip);
+  await db.run("UPDATE papers SET downloads=downloads+1 WHERE id=?", p.id);
+}
+/* the page fetches the PDF in parts: first this, then each part */
+app.get("/api/papers/:id/file", h(async (req, res) => {
+  const r = await paperForReader(req, res); if (!r) return;
+  const { n } = await db.get("SELECT COUNT(*)::int AS n FROM pdf_parts WHERE paper_id=? AND upload=?", r.p.id, r.p.file_upload);
+  if (req.query.log === "1") await logDownload(r.p, r.user, req);
+  res.set("Cache-Control", "private, no-store").json({ name: niceName(r.p), size: r.p.file_size, parts: n });
+}));
+app.get("/api/papers/:id/file/:part", h(async (req, res) => {
+  const r = await paperForReader(req, res); if (!r) return;
+  const row = await db.get("SELECT data FROM pdf_parts WHERE paper_id=? AND upload=? AND part=?", r.p.id, r.p.file_upload, Number(req.params.part) | 0);
+  if (!row) return res.status(404).json({ error: "Part not found." });
+  res.set({ "Content-Type": "application/octet-stream", "Cache-Control": "private, no-store" }).send(Buffer.from(row.data));
+}));
+/* direct link (works for any size on a normal server; on Vercel up to 4.5 MB) */
+app.get("/api/papers/:id/download", h(async (req, res) => {
+  if (!(await currentUser(req)) && !(await currentAdmin(req))) return res.redirect(`/#login?next=paper/${toId(req.params.id)}`);
+  const r = await paperForReader(req, res); if (!r) return;
   const inline = req.query.view === "1";
+  if (!inline) await logDownload(r.p, r.user, req);
   res.set({
     "Content-Type": "application/pdf",
-    "Content-Disposition": `${inline ? "inline" : "attachment"}; filename="DISSRJ_${nice}"`,
+    "Content-Disposition": `${inline ? "inline" : "attachment"}; filename="${niceName(r.p)}"`,
     "Cache-Control": "private, no-store",
   });
-  fs.createReadStream(file).pipe(res);
-});
+  const { n } = await db.get("SELECT COUNT(*)::int AS n FROM pdf_parts WHERE paper_id=? AND upload=?", r.p.id, r.p.file_upload);
+  for (let i = 0; i < n; i++) {
+    const row = await db.get("SELECT data FROM pdf_parts WHERE paper_id=? AND upload=? AND part=?", r.p.id, r.p.file_upload, i);
+    res.write(Buffer.from(row.data));
+  }
+  res.end();
+}));
 
-/* ===== admin ===== */
-app.post("/api/admin/login", (req, res) => {
-  const th = throttle("a:" + req.ip);
+/* ===== editors ===== */
+app.post("/api/admin/login", h(async (req, res) => {
+  const th = await throttle("a:" + req.ip);
   if (th.blocked) return res.status(429).json({ error: "Too many attempts. Please try again in 15 minutes." });
-  const a = db.prepare("SELECT * FROM admins WHERE username=?").get(clean(req.body.username, 100));
-  if (!a || !checkPassword(req.body.password || "", a.password_hash)) { th.fail(); return res.status(401).json({ error: "Wrong editor ID or password." }); }
-  th.ok();
+  const a = await db.get("SELECT * FROM admins WHERE lower(username)=lower(?)", clean(req.body.username, 100));
+  if (!a || !checkPassword(req.body.password || "", a.password_hash)) { await th.fail(); return res.status(401).json({ error: "Wrong editor ID or password." }); }
+  await th.ok();
   setCookie(res, "dissrj_admin", makeToken({ role: "admin", id: a.id }, 1), 1);
   res.json({ admin: { username: a.username } });
-});
-app.post("/api/admin/logout", (req, res) => { clearCookie(res, "dissrj_admin"); res.json({ ok: true }); });
-app.get("/api/admin/me", needAdmin, (req, res) => res.json({
-  admin: req.admin, phoneHint: phoneHint(),
-  unlockedUntil: req.admin.role === "owner" ? Math.max(0, (unlocked.get(req.admin.id) || 0) - Date.now()) : 0,
 }));
+app.post("/api/admin/logout", (req, res) => { clearCookie(res, "dissrj_admin"); res.json({ ok: true }); });
+app.get("/api/admin/me", needAdmin, (req, res) => {
+  const { id, username, name, role } = req.admin;
+  res.json({ admin: { id, username, name, role }, phoneHint: phoneHint(), unlockedUntil: role === "owner" ? unlockLeft(req.admin) : 0 });
+});
 app.get("/api/admin/phone-hint", (req, res) => res.json({ phoneHint: phoneHint() }));
-app.post("/api/admin/password", needAdmin, (req, res) => {
+app.post("/api/admin/password", needAdmin, h(async (req, res) => {
   if (req.admin.role === "owner") return res.status(403).json({ error: "The chief editor changes login details in “Members & Login”, with an OTP." });
-  const row = db.prepare("SELECT password_hash FROM admins WHERE id=?").get(req.admin.id);
+  const row = await db.get("SELECT password_hash FROM admins WHERE id=?", req.admin.id);
   if (!checkPassword(req.body.current || "", row.password_hash)) return res.status(400).json({ error: "Current password is wrong." });
   if (String(req.body.password || "").length < 8) return res.status(400).json({ error: "New password must be at least 8 characters." });
-  db.prepare("UPDATE admins SET password_hash=? WHERE id=?").run(hashPassword(req.body.password), req.admin.id);
+  await db.run("UPDATE admins SET password_hash=? WHERE id=?", hashPassword(req.body.password), req.admin.id);
   res.json({ ok: true });
-});
+}));
 
 /* ===== OTP-protected: chief editor's login, editor members, forgotten password ===== */
-app.post("/api/admin/otp", needOwner, async (req, res) => {
+app.post("/api/admin/otp", needOwner, h(async (req, res) => {
   const { status = 200, ...r } = await issueOtp("secure"); res.status(status).json(r);
-});
-app.post("/api/admin/otp/verify", needOwner, (req, res) => {
-  const err = useOtp("secure", req.body.otp);
+}));
+app.post("/api/admin/otp/verify", needOwner, h(async (req, res) => {
+  const err = await useOtp("secure", req.body.otp);
   if (err) return res.status(400).json({ error: err });
-  unlocked.set(req.admin.id, Date.now() + 10 * 60e3);
+  await db.run("UPDATE admins SET unlocked_until=? WHERE id=?", Date.now() + 10 * 60e3, req.admin.id);
   res.json({ ok: true, unlockedUntil: 10 * 60e3 });
-});
+}));
 /* forgot ID/password: OTP to the authorized mobile, no login needed */
-app.post("/api/admin/reset/otp", async (req, res) => {
+app.post("/api/admin/reset/otp", h(async (req, res) => {
   const { status = 200, ...r } = await issueOtp("reset"); res.status(status).json(r);
-});
-app.post("/api/admin/reset", (req, res) => {
-  const th = throttle("r:" + req.ip);
+}));
+app.post("/api/admin/reset", h(async (req, res) => {
+  const th = await throttle("r:" + req.ip);
   if (th.blocked) return res.status(429).json({ error: "Too many attempts. Please try again in 15 minutes." });
   const username = clean(req.body.username, 60), pw = String(req.body.password || "");
   if (pw.length < 8) return res.status(400).json({ error: "New password must be at least 8 characters." });
-  const err = useOtp("reset", req.body.otp);
-  if (err) { th.fail(); return res.status(400).json({ error: err }); }
-  const owner = db.prepare("SELECT id FROM admins WHERE role='owner'").get();
-  if (username && db.prepare("SELECT 1 FROM admins WHERE username=? AND id<>?").get(username, owner.id))
+  const err = await useOtp("reset", req.body.otp);
+  if (err) { await th.fail(); return res.status(400).json({ error: err }); }
+  const owner = await db.get("SELECT id FROM admins WHERE role='owner'");
+  if (username && await db.get("SELECT 1 AS x FROM admins WHERE lower(username)=lower(?) AND id<>?", username, owner.id))
     return res.status(409).json({ error: "That editor ID is already used by a member." });
-  db.prepare("UPDATE admins SET password_hash=?" + (username ? ", username=?" : "") + " WHERE id=?")
-    .run(...[hashPassword(pw), ...(username ? [username] : []), owner.id]);
-  th.ok(); res.json({ ok: true });
-});
-app.post("/api/admin/account", needUnlocked, (req, res) => {
+  await db.run("UPDATE admins SET password_hash=? WHERE id=?", hashPassword(pw), owner.id);
+  if (username) await db.run("UPDATE admins SET username=? WHERE id=?", username, owner.id);
+  await th.ok(); res.json({ ok: true });
+}));
+app.post("/api/admin/account", needUnlocked, h(async (req, res) => {
   const username = clean(req.body.username, 60), pw = String(req.body.password || "");
   if (!username && !pw) return res.status(400).json({ error: "Enter a new editor ID or a new password." });
   if (pw && pw.length < 8) return res.status(400).json({ error: "New password must be at least 8 characters." });
-  if (username && db.prepare("SELECT 1 FROM admins WHERE username=? AND id<>?").get(username, req.admin.id))
+  if (username && await db.get("SELECT 1 AS x FROM admins WHERE lower(username)=lower(?) AND id<>?", username, req.admin.id))
     return res.status(409).json({ error: "That editor ID is already used by a member." });
-  if (username) db.prepare("UPDATE admins SET username=? WHERE id=?").run(username, req.admin.id);
-  if (pw) db.prepare("UPDATE admins SET password_hash=? WHERE id=?").run(hashPassword(pw), req.admin.id);
+  if (username) await db.run("UPDATE admins SET username=? WHERE id=?", username, req.admin.id);
+  if (pw) await db.run("UPDATE admins SET password_hash=? WHERE id=?", hashPassword(pw), req.admin.id);
   res.json({ ok: true });
-});
-app.get("/api/admin/members", needOwner, (req, res) => {
-  res.json({ members: db.prepare("SELECT id,username,name,role,created_at FROM admins ORDER BY role='owner' DESC, id").all() });
-});
-app.post("/api/admin/members", needUnlocked, (req, res) => {
+}));
+app.get("/api/admin/members", needOwner, h(async (req, res) => {
+  res.json({ members: await db.all("SELECT id,username,name,role,created_at FROM admins ORDER BY (role='owner') DESC, id") });
+}));
+app.post("/api/admin/members", needUnlocked, h(async (req, res) => {
   const name = clean(req.body.name, 120), username = clean(req.body.username, 60), pw = String(req.body.password || "");
   if (!name || !username || pw.length < 8) return res.status(400).json({ error: "Name, editor ID and a password of 8+ characters are required." });
-  if (db.prepare("SELECT 1 FROM admins WHERE username=?").get(username)) return res.status(409).json({ error: "That editor ID is already used." });
-  db.prepare("INSERT INTO admins(username,password_hash,name,role) VALUES(?,?,?,'editor')").run(username, hashPassword(pw), name);
+  if (await db.get("SELECT 1 AS x FROM admins WHERE lower(username)=lower(?)", username)) return res.status(409).json({ error: "That editor ID is already used." });
+  await db.run("INSERT INTO admins(username,password_hash,name,role) VALUES(?,?,?,'editor')", username, hashPassword(pw), name);
   res.json({ ok: true });
-});
-app.post("/api/admin/members/:id/password", needUnlocked, (req, res) => {
-  const m = db.prepare("SELECT role FROM admins WHERE id=?").get(req.params.id);
+}));
+app.post("/api/admin/members/:id/password", needUnlocked, h(async (req, res) => {
+  const m = await db.get("SELECT role FROM admins WHERE id=?", toId(req.params.id));
   if (!m || m.role === "owner") return res.status(404).json({ error: "Member not found." });
   if (String(req.body.password || "").length < 8) return res.status(400).json({ error: "Password must be at least 8 characters." });
-  db.prepare("UPDATE admins SET password_hash=? WHERE id=?").run(hashPassword(req.body.password), req.params.id);
+  await db.run("UPDATE admins SET password_hash=? WHERE id=?", hashPassword(req.body.password), toId(req.params.id));
   res.json({ ok: true });
-});
-app.post("/api/admin/members/:id/remove", needUnlocked, (req, res) => {
-  const m = db.prepare("SELECT role FROM admins WHERE id=?").get(req.params.id);
+}));
+app.post("/api/admin/members/:id/remove", needUnlocked, h(async (req, res) => {
+  const m = await db.get("SELECT role FROM admins WHERE id=?", toId(req.params.id));
   if (!m || m.role === "owner") return res.status(404).json({ error: "Member not found." });
-  db.prepare("DELETE FROM admins WHERE id=?").run(req.params.id);
+  await db.run("DELETE FROM admins WHERE id=?", toId(req.params.id));
   res.json({ ok: true });
-});
+}));
 
 /* ===== site details & editorial board, editable in the Editor Panel ===== */
 const SETTING_KEYS = ["issn", "impact", "ugc", "volume", "currentIssue", "publisher", "chiefEditor", "editor",
   "email", "phone", "whatsapp", "address", "feeIndia", "feeForeign", "feeHard"];
-function readSettings() {
+async function readSettings() {
   const s = {};
-  for (const r of db.prepare("SELECT key,value FROM settings").all()) { try { s[r.key] = JSON.parse(r.value); } catch {} }
+  for (const r of await db.all("SELECT key,value FROM settings")) { try { s[r.key] = JSON.parse(r.value); } catch {} }
   return s;
 }
-app.get("/api/settings", (req, res) => res.json(readSettings()));
-app.put("/api/admin/settings", needAdmin, (req, res) => {
-  const put = db.prepare("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value");
+app.get("/api/settings", h(async (req, res) => res.json(await readSettings())));
+app.put("/api/admin/settings", needAdmin, h(async (req, res) => {
+  const put = (k, v) => db.run("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", k, v);
   if (req.body.config && typeof req.body.config === "object") {
     const cfg = {};
     for (const k of SETTING_KEYS) if (req.body.config[k] !== undefined) cfg[k] = clean(req.body.config[k], 300);
-    put.run("config", JSON.stringify(cfg));
+    await put("config", JSON.stringify(cfg));
   }
   if (Array.isArray(req.body.board)) {
     const board = req.body.board.slice(0, 80).map(b => ({ role: clean(b.role, 80), name: clean(b.name, 120), aff: clean(b.aff, 250), lead: !!b.lead }))
       .filter(b => b.name);
-    put.run("board", JSON.stringify(board));
+    await put("board", JSON.stringify(board));
   }
   if (req.body.archiveFrom !== undefined) {
     const y = parseInt(req.body.archiveFrom, 10);
-    if (y >= 1990 && y <= 2100) put.run("archiveFrom", JSON.stringify(y));
+    if (y >= 1990 && y <= 2100) await put("archiveFrom", JSON.stringify(y));
   }
-  res.json({ ok: true, settings: readSettings() });
-});
+  res.json({ ok: true, settings: await readSettings() });
+}));
 
-app.get("/api/admin/stats", needAdmin, (req, res) => {
-  const one = sql => db.prepare(sql).get().n;
-  res.json({
-    papers: one("SELECT COUNT(*) n FROM papers"),
-    users: one("SELECT COUNT(*) n FROM users"),
-    downloads: one("SELECT COUNT(*) n FROM downloads"),
-    views: one("SELECT COALESCE(SUM(views),0) n FROM papers"),
-  });
-});
+app.get("/api/admin/stats", needAdmin, h(async (req, res) => {
+  res.json(await db.get(`SELECT (SELECT COUNT(*)::int FROM papers) AS papers, (SELECT COUNT(*)::int FROM users) AS users,
+    (SELECT COUNT(*)::int FROM downloads) AS downloads, (SELECT COALESCE(SUM(views),0)::int FROM papers) AS views`));
+}));
 
-/* PDF upload */
-const upload = multer({
-  storage: multer.diskStorage({
-    destination: PAPER_DIR,
-    filename: (req, f, cb) => cb(null, `${Date.now()}-${crypto.randomBytes(6).toString("hex")}.pdf`),
-  }),
-  limits: { fileSize: MAX_MB * 1024 * 1024 },
-  fileFilter: (req, f, cb) => {
-    if (/\.pdf$/i.test(f.originalname)) cb(null, true);
-    else cb(new Error("Only PDF files can be uploaded."));
-  },
-});
-function isPdf(file) {
-  const fd = fs.openSync(file, "r"), b = Buffer.alloc(5);
-  fs.readSync(fd, b, 0, 5, 0); fs.closeSync(fd);
-  return b.toString() === "%PDF-";
-}
-function uploadPdf(req, res, next) {
-  upload.single("pdf")(req, res, err => {
-    if (err) return res.status(400).json({ error: err.code === "LIMIT_FILE_SIZE" ? `PDF must be smaller than ${MAX_MB} MB.` : err.message });
-    if (req.file && !isPdf(req.file.path)) { fs.unlinkSync(req.file.path); return res.status(400).json({ error: "That file is not a valid PDF." }); }
-    next();
-  });
-}
+/* ===== papers (details as JSON; the PDF is sent separately in parts) ===== */
 function paperValues(body) {
   const v = {};
   for (const f of PAPER_FIELDS) if (body[f] !== undefined) v[f] = clean(body[f], f === "abstract" ? 20000 : 1000);
@@ -483,82 +495,103 @@ function paperValues(body) {
   if (v.status !== undefined && !["published", "draft"].includes(v.status)) v.status = "published";
   return v;
 }
-
-app.get("/api/admin/papers", needAdmin, (req, res) => {
-  res.json({ papers: db.prepare(`SELECT *, CASE WHEN file_name IS NULL THEN 0 ELSE 1 END AS has_file FROM papers
-    ORDER BY CAST(year AS INTEGER) DESC, CAST(issue_no AS INTEGER) DESC, sort_order, id`).all() });
-});
-
-app.post("/api/admin/papers", needAdmin, uploadPdf, (req, res) => {
+app.get("/api/admin/papers", needAdmin, h(async (req, res) => {
+  res.json({ papers: await db.all(`SELECT id,title,authors,affiliation,abstract,keywords,subject,language,paper_type,volume,issue_no,
+    period,year,pages,doi,sort_order,status,original_name,file_size,views,downloads,created_at,updated_at,${HAS_FILE} FROM papers ${ORDER}`) });
+}));
+app.post("/api/admin/papers", needAdmin, h(async (req, res) => {
   const v = paperValues(req.body);
-  if (!v.title || !v.authors) { if (req.file) fs.unlinkSync(req.file.path); return res.status(400).json({ error: "Title and author(s) are required." }); }
-  if (req.file) Object.assign(v, { file_name: req.file.filename, original_name: clean(req.file.originalname, 200), file_size: req.file.size });
+  if (!v.title || !v.authors) return res.status(400).json({ error: "Title and author(s) are required." });
   const cols = Object.keys(v);
-  const r = db.prepare(`INSERT INTO papers(${cols.join(",")}) VALUES(${cols.map(() => "?").join(",")})`).run(...cols.map(c => v[c]));
-  res.json({ id: r.lastInsertRowid });
-});
-
-app.put("/api/admin/papers/:id", needAdmin, uploadPdf, (req, res) => {
-  const old = db.prepare("SELECT * FROM papers WHERE id=?").get(req.params.id);
-  if (!old) { if (req.file) fs.unlinkSync(req.file.path); return res.status(404).json({ error: "Paper not found." }); }
+  const { row } = await db.run(`INSERT INTO papers(${cols.join(",")}) VALUES(${cols.map(() => "?").join(",")}) RETURNING id`, ...cols.map(c => v[c]));
+  res.json({ id: row.id });
+}));
+app.put("/api/admin/papers/:id", needAdmin, h(async (req, res) => {
+  const id = toId(req.params.id);
+  if (!id || !(await db.get("SELECT 1 AS x FROM papers WHERE id=?", id))) return res.status(404).json({ error: "Paper not found." });
   const v = paperValues(req.body);
-  if (v.title === "" || v.authors === "") { if (req.file) fs.unlinkSync(req.file.path); return res.status(400).json({ error: "Title and author(s) are required." }); }
-  if (req.file) {
-    Object.assign(v, { file_name: req.file.filename, original_name: clean(req.file.originalname, 200), file_size: req.file.size });
-    if (old.file_name) fs.rm(path.join(PAPER_DIR, path.basename(old.file_name)), { force: true }, () => {});
+  if (v.title === "" || v.authors === "") return res.status(400).json({ error: "Title and author(s) are required." });
+  const cols = Object.keys(v);
+  if (cols.length) await db.run(`UPDATE papers SET ${cols.map(c => c + "=?").join(",")}, updated_at=${NOW} WHERE id=?`, ...cols.map(c => v[c]), id);
+  res.json({ ok: true });
+}));
+/* PDF upload, one part (≤ 3 MB) per request: ?upload=<random id>&part=<0..>&total=<parts>&name=<file name> */
+app.put("/api/admin/papers/:id/pdf", needAdmin, express.raw({ type: "application/octet-stream", limit: CHUNK + 1024 }), h(async (req, res) => {
+  const id = toId(req.params.id), upload = String(req.query.upload || ""), part = Number(req.query.part), total = Number(req.query.total);
+  const maxParts = Math.ceil(MAX_MB * 1024 * 1024 / CHUNK);
+  if (!id || !(await db.get("SELECT 1 AS x FROM papers WHERE id=?", id))) return res.status(404).json({ error: "Paper not found." });
+  if (!/^[a-f0-9]{16,64}$/.test(upload) || !Number.isInteger(part) || !Number.isInteger(total) || part < 0 || part >= total)
+    return res.status(400).json({ error: "Bad upload request." });
+  if (total > maxParts) return res.status(400).json({ error: `PDF must be smaller than ${MAX_MB} MB.` });
+  const data = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+  if (!data.length) return res.status(400).json({ error: "Empty file part." });
+  if (part === 0 && data.subarray(0, 5).toString() !== "%PDF-") return res.status(400).json({ error: "That file is not a valid PDF." });
+  await db.run(`INSERT INTO pdf_parts(paper_id,upload,part,data,created) VALUES(?,?,?,?,?)
+    ON CONFLICT(paper_id,upload,part) DO UPDATE SET data=excluded.data`, id, upload, part, data, Date.now());
+  if (part < total - 1) return res.json({ ok: true, part });
+  /* last part: check all parts arrived, then switch the paper to the new PDF */
+  const s = await db.get("SELECT COUNT(*)::int AS n, COALESCE(SUM(length(data)),0)::int AS size FROM pdf_parts WHERE paper_id=? AND upload=?", id, upload);
+  if (s.n !== total) return res.status(400).json({ error: "Some parts of the PDF did not arrive. Please upload it again." });
+  if (s.size > MAX_MB * 1024 * 1024) {
+    await db.run("DELETE FROM pdf_parts WHERE paper_id=? AND upload=?", id, upload);
+    return res.status(400).json({ error: `PDF must be smaller than ${MAX_MB} MB.` });
   }
-  const cols = Object.keys(v);
-  if (cols.length) db.prepare(`UPDATE papers SET ${cols.map(c => c + "=?").join(",")}, updated_at=datetime('now') WHERE id=?`)
-    .run(...cols.map(c => v[c]), old.id);
+  await db.run(`UPDATE papers SET file_upload=?, file_size=?, original_name=?, updated_at=${NOW} WHERE id=?`, upload, s.size, clean(req.query.name, 200), id);
+  await db.run("DELETE FROM pdf_parts WHERE paper_id=? AND upload<>?", id, upload);
+  /* tidy up uploads that were never finished */
+  await db.run("DELETE FROM pdf_parts p USING papers x WHERE x.id=p.paper_id AND p.created < ? AND p.upload IS DISTINCT FROM x.file_upload", Date.now() - 864e5);
+  res.json({ ok: true, done: true, size: s.size });
+}));
+app.delete("/api/admin/papers/:id", needAdmin, h(async (req, res) => {
+  const { count } = await db.run("DELETE FROM papers WHERE id=?", toId(req.params.id));
+  if (!count) return res.status(404).json({ error: "Paper not found." });
   res.json({ ok: true });
-});
-
-app.delete("/api/admin/papers/:id", needAdmin, (req, res) => {
-  const p = db.prepare("SELECT file_name FROM papers WHERE id=?").get(req.params.id);
-  if (!p) return res.status(404).json({ error: "Paper not found." });
-  db.prepare("DELETE FROM papers WHERE id=?").run(req.params.id);
-  if (p.file_name) fs.rm(path.join(PAPER_DIR, path.basename(p.file_name)), { force: true }, () => {});
-  res.json({ ok: true });
-});
+}));
 
 /* readers */
-app.get("/api/admin/users", needAdmin, (req, res) => {
-  res.json({ users: db.prepare(`SELECT u.id,u.name,u.email,u.institution,u.phone,u.status,u.created_at,u.last_login,
-    (SELECT COUNT(*) FROM downloads d WHERE d.user_id=u.id) AS downloads FROM users u ORDER BY u.id DESC`).all() });
-});
-app.post("/api/admin/users", needAdmin, (req, res) => {
+app.get("/api/admin/users", needAdmin, h(async (req, res) => {
+  res.json({ users: await db.all(`SELECT u.id,u.name,u.email,u.institution,u.phone,u.status,u.created_at,u.last_login,
+    (SELECT COUNT(*)::int FROM downloads d WHERE d.user_id=u.id) AS downloads FROM users u ORDER BY u.id DESC`) });
+}));
+app.post("/api/admin/users", needAdmin, h(async (req, res) => {
   const name = clean(req.body.name, 120), email = clean(req.body.email, 200).toLowerCase(), pw = String(req.body.password || "");
   if (!name || !emailOk(email) || pw.length < 6) return res.status(400).json({ error: "Name, valid email and a password of 6+ characters are required." });
-  if (db.prepare("SELECT 1 FROM users WHERE email=?").get(email)) return res.status(409).json({ error: "This email is already registered." });
-  db.prepare("INSERT INTO users(name,email,password_hash,institution,phone) VALUES(?,?,?,?,?)")
-    .run(name, email, hashPassword(pw), clean(req.body.institution, 200), clean(req.body.phone, 30));
+  if (await db.get("SELECT 1 AS x FROM users WHERE lower(email)=?", email)) return res.status(409).json({ error: "This email is already registered." });
+  await db.run("INSERT INTO users(name,email,password_hash,institution,phone) VALUES(?,?,?,?,?)",
+    name, email, hashPassword(pw), clean(req.body.institution, 200), clean(req.body.phone, 30));
   res.json({ ok: true });
-});
-app.patch("/api/admin/users/:id", needAdmin, (req, res) => {
+}));
+app.patch("/api/admin/users/:id", needAdmin, h(async (req, res) => {
+  const id = toId(req.params.id);
   if (req.body.status && ["active", "blocked"].includes(req.body.status))
-    db.prepare("UPDATE users SET status=? WHERE id=?").run(req.body.status, req.params.id);
+    await db.run("UPDATE users SET status=? WHERE id=?", req.body.status, id);
   if (req.body.password) {
     if (String(req.body.password).length < 6) return res.status(400).json({ error: "Password must be at least 6 characters." });
-    db.prepare("UPDATE users SET password_hash=? WHERE id=?").run(hashPassword(req.body.password), req.params.id);
+    await db.run("UPDATE users SET password_hash=? WHERE id=?", hashPassword(req.body.password), id);
   }
   res.json({ ok: true });
-});
-app.delete("/api/admin/users/:id", needAdmin, (req, res) => {
-  db.prepare("DELETE FROM users WHERE id=?").run(req.params.id); res.json({ ok: true });
-});
-app.get("/api/admin/downloads", needAdmin, (req, res) => {
-  res.json({ downloads: db.prepare(`SELECT d.at, d.who, d.ip, p.title, p.id AS paper_id
-    FROM downloads d LEFT JOIN papers p ON p.id=d.paper_id ORDER BY d.id DESC LIMIT 300`).all() });
-});
+}));
+app.delete("/api/admin/users/:id", needAdmin, h(async (req, res) => {
+  await db.run("DELETE FROM users WHERE id=?", toId(req.params.id)); res.json({ ok: true });
+}));
+app.get("/api/admin/downloads", needAdmin, h(async (req, res) => {
+  res.json({ downloads: await db.all(`SELECT d.at, d.who, d.ip, p.title, p.id AS paper_id
+    FROM downloads d LEFT JOIN papers p ON p.id=d.paper_id ORDER BY d.id DESC LIMIT 300`) });
+}));
 
 app.use("/api", (req, res) => res.status(404).json({ error: "Not found." }));
+app.use("/api", (err, req, res, next) => {
+  console.error("  ✖", err);
+  res.status(err.status === 413 ? 413 : 500).json({ error: err.status === 413 ? "That part is too large." : "Something went wrong on the server. Please try again." });
+});
 
-/* ---------- website ---------- */
+/* ---------- website (on Vercel the public/ folder is served directly) ---------- */
 const PUBLIC = path.join(__dirname, "public");
 app.use(express.static(PUBLIC, { index: "index.html", maxAge: "1h" }));
 app.get("*", (req, res) => res.sendFile(path.join(PUBLIC, "index.html"))); // /about, /contact … handled by the page router
 
 if (require.main === module) {
-  app.listen(PORT, () => console.log(`  ✔ DISSRJ website running at http://localhost:${PORT}  (editor login: http://localhost:${PORT}/#editor)`));
+  ready.then(() => app.listen(PORT, () => console.log(`  ✔ DISSRJ website running at http://localhost:${PORT}  (editor login: http://localhost:${PORT}/#editor)  [database: ${db.kind}]`)),
+    e => { console.error("\n  ✖ " + e.message + "\n"); process.exit(1); });
 }
-module.exports = { app, db, PAPER_DIR, hashPassword };
+module.exports = { app, ready, getDb: () => db, hashPassword, CHUNK };
