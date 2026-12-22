@@ -61,12 +61,23 @@ Choose **Draft (hidden)** to keep a paper hidden until you are ready.
 - **Archives** show every year from 2015 (change it under Site & Board) to the current year, each with its four quarterly issues.
 - When uploading, type the **year** and **issue no. (1–4)**, and the volume and months fill in by themselves (Vol. 13 = 2026).
 
-**Sending the OTP by SMS** needs an SMS service account (paid per SMS):
-- **Fast2SMS** (fast2sms.com): set `SMS_PROVIDER=fast2sms` and `SMS_API_KEY=` your API key.
-- **MSG91** (msg91.com): set `SMS_PROVIDER=msg91`, `SMS_API_KEY=` your auth key and `SMS_TEMPLATE_ID=` your OTP template.
+**How the OTP is sent.** Set up at least one of these (both is fine; the OTP then goes to the phone and the email):
+- **Email, free with Gmail (quickest).** In your Google Account turn on **2-Step Verification**, then open **Security → App passwords** and create one. Set `SMTP_USER=` your Gmail address and `SMTP_PASS=` the 16-letter app password. The OTP goes to `OWNER_EMAIL` (default: the same Gmail).
+- **SMS to 8950296360 (paid per SMS).**
+  - **Fast2SMS** (fast2sms.com): `SMS_PROVIDER=fast2sms`, `SMS_API_KEY=` your API key. The OTP route needs Fast2SMS's website verification; until then set `SMS_ROUTE=q` (Quick SMS).
+  - **MSG91** (msg91.com): `SMS_PROVIDER=msg91`, `SMS_API_KEY=` your auth key, `SMS_TEMPLATE_ID=` your OTP template.
+  - Indian SMS rules (DLT) may require the SMS service to approve your sender name and template first.
 
-Until one is set (`SMS_PROVIDER=console`), no SMS is sent: the OTP is printed in the server log instead. Use that only for testing.
-Indian SMS rules (DLT) may require the SMS service to approve your sender name and template first.
+On Vercel, put these in **Settings → Environment Variables** and **Redeploy**. If nothing is set up, the site says so instead of sending.
+On your own computer with nothing set up, the OTP is printed in the server window (for testing).
+
+## Paper submissions
+
+- Authors click **Submit Paper**. If they are not logged in, they see **Login / Register free**; after login the submission form opens.
+- Their name, email, mobile and institution are filled in from their account. They attach a Word or PDF file (up to 10 MB, `SUBMISSION_MAX_MB`) and get a **Paper ID** such as `DISSRJ-2026-0001`.
+- The paper is saved in the database. Open **Editor Panel → Submissions** to read the details, download the file, and set the status: Received, Under review, Revision needed, Accepted, Not accepted, Published. You can add a note.
+- Authors see the status and your note under **Check Paper Status** and on **My Account**.
+- If email is set up, you get an email for each new submission, and authors get a confirmation and an email when the status changes.
 
 ## 4. Put it on the internet with Vercel (recommended)
 
@@ -83,9 +94,11 @@ PDFs are sent in 3 MB parts, so files of any size up to `MAX_UPLOAD_MB` (default
    | `ADMIN_PASSWORD` | a strong password (used only to create the first editor account) |
    | `SESSION_SECRET` | any long random text (optional; keeps logins valid across deploys) |
    | `OWNER_PHONE` | `8950296360` |
-   | `SMS_PROVIDER` | `fast2sms` or `msg91` (leave out to test; the OTP then appears in Vercel's **Logs**) |
+   | `SMS_PROVIDER` | `fast2sms` or `msg91` (SMS OTP; set this and/or the Gmail settings below) |
    | `SMS_API_KEY` | your SMS service API key |
    | `SMS_TEMPLATE_ID` | MSG91 only |
+   | `SMTP_USER` | your Gmail address (for OTP by email and submission emails) |
+   | `SMTP_PASS` | that Gmail's 16-letter **app password** (not your normal password) |
 
 4. **Redeploy.** Open **Deployments**, click **⋯** on the latest one, then **Redeploy**. The site is live at `your-project.vercel.app`. Add your own domain in **Settings → Domains**.
 5. **Load the January – March 2026 papers** (once). Either upload them one by one in the Editor Panel, or, on your computer:

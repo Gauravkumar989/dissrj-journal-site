@@ -73,6 +73,10 @@ a.q-card:hover{border-color:var(--sky);background:#f7fbff}
 .q-card.empty{background:var(--bg);border-style:dashed}
 .lockbox{border:1px dashed #cfd8ea;border-radius:12px;padding:1.2rem;background:#f8faff}
 .brd-row td{padding:.3rem!important}.brd-row input{font-size:.85rem}
+.st{display:inline-block;border-radius:50px;padding:.15rem .6rem;font-size:.74rem;font-weight:700;white-space:nowrap}
+.st-uploading{background:#eee;color:#666}.st-received{background:#e6f0ff;color:#1d4fb8}.st-under_review{background:#fff4d6;color:#8a5a00}
+.st-revision{background:#ffe9d6;color:#a14b00}.st-accepted{background:#e3f7ea;color:#16794a}.st-rejected{background:#fde8e8;color:#b42318}.st-published{background:#efe6ff;color:#5b2bb5}
+.sub-row td{vertical-align:top}.sub-note{font-size:.8rem;min-width:180px}
 """
 rep("@media(max-width:575px){.chat-hint{display:none}.panel{padding:1.3rem}.banner .inner{padding:1.5rem}}\n</style>",
     "@media(max-width:575px){.chat-hint{display:none}.panel{padding:1.3rem}.banner .inner{padding:1.5rem}}\n" + CSS + "</style>")
@@ -173,6 +177,8 @@ PAGES = r"""
   <div class="panel auth-card">
     <h2 class="panel-title" data-i18n="myAcct">My Account</h2><div class="rule"></div>
     <div id="acctInfo" class="mb-3"></div>
+    <div id="acctSubs" class="mb-3"></div>
+    <a href="#submit" class="btn btn-gold w-100 mb-2" data-i18n="submitBtn">Submit Paper</a>
     <a href="#papers" class="btn btn-brand w-100 mb-2" data-i18n="browsePapers">Browse papers</a>
     <button class="btn btn-outline-brand w-100 mb-4" id="logoutBtn" type="button" data-i18n="logout">Logout</button>
     <h6 data-i18n="chPass">Change password</h6>
@@ -216,6 +222,7 @@ PAGES = r"""
       <ul class="nav nav-tabs adm-tabs mt-4" role="tablist">
         <li class="nav-item"><button class="nav-link active" data-bs-toggle="tab" data-bs-target="#tabPapers" type="button">Papers</button></li>
         <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tabForm" type="button" id="tabFormBtn">+ Upload paper</button></li>
+        <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tabSubs" type="button">Submissions <span class="badge bg-danger" id="subBadge" style="display:none"></span></button></li>
         <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tabUsers" type="button">Readers</button></li>
         <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tabDl" type="button">Downloads</button></li>
         <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tabSite" type="button">Site &amp; Board</button></li>
@@ -270,6 +277,14 @@ PAGES = r"""
         <!-- downloads -->
         <div class="tab-pane fade" id="tabDl">
           <div class="adm-scroll"><table class="adm-tbl"><thead><tr><th>Time (UTC)</th><th>Reader</th><th>Paper</th><th>IP</th></tr></thead><tbody id="admDl"></tbody></table></div>
+        </div>
+        <!-- paper submissions from authors -->
+        <div class="tab-pane fade" id="tabSubs">
+          <div class="d-flex flex-wrap gap-2 align-items-center mb-2">
+            <select class="form-select form-select-sm" id="subFilter" style="max-width:200px"><option value="">All submissions</option><option value="received">New (received)</option><option value="under_review">Under review</option><option value="revision">Revision needed</option><option value="accepted">Accepted</option><option value="rejected">Rejected</option><option value="published">Published</option><option value="uploading">Upload not finished</option></select>
+            <span class="small text-muted">Change the status and click Save: the author sees it under “Check Paper Status” (and gets an email, if email is set up).</span>
+          </div>
+          <div class="adm-scroll"><table class="adm-tbl"><thead><tr><th>Paper ID / date</th><th>Paper</th><th>Author</th><th>File</th><th>Status &amp; note to author</th><th></th></tr></thead><tbody id="admSubs"></tbody></table></div>
         </div>
         <!-- site details & editorial board -->
         <div class="tab-pane fade" id="tabSite">
@@ -363,6 +378,10 @@ rep("""const EN = {};""", """Object.assign(HI, {
   myAcct:"मेरा खाता", browsePapers:"शोध पत्र देखें", chPass:"पासवर्ड बदलें", save:"सहेजें", adminT:"संपादक पैनल",
   edForgot:"संपादक ID या पासवर्ड भूल गए?", edForgotP:"मुख्य संपादक पंजीकृत मोबाइल पर भेजे गए OTP से नया ID और पासवर्ड सेट कर सकते हैं", sendOtp:"OTP भेजें", edReset:"नया लॉगिन सेट करें",
   archYearsP:"किसी वर्ष को चुनें और उसके चारों त्रैमासिक अंक देखें। सारांश सभी के लिए खुले हैं।",
+  subGateT:"शोध पत्र भेजने के लिए कृपया लॉगिन करें", subGateP:"अपने पंजीकृत ईमेल से लॉगिन करें या एक मिनट में निःशुल्क पंजीकरण करें। लॉगिन के बाद यहीं सबमिशन फ़ॉर्म खुलेगा और आपको शोध पत्र ID मिलेगी।",
+  submitP3:"लॉगिन करें, फ़ॉर्म भरें और अपना शोध पत्र संलग्न करें। यह सीधे संपादकीय टीम तक पहुँचता है और आपको स्थिति जानने के लिए शोध पत्र ID मिलती है।",
+  thanksP2:"धन्यवाद! आपका शोध पत्र संपादकीय टीम तक पहुँच गया है। प्रारंभिक समीक्षा के बाद हम आपसे संपर्क करेंगे।",
+  statusP2:"या अपना शोध पत्र ID या शीर्षक व्हाट्सएप पर भेजें, हम स्थिति बताएँगे।",
   edLogin:"संपादक लॉगिन", edId:"संपादक ID", edLoginP:"केवल संपादक के लिए। शोध पत्र अपलोड एवं प्रबंधित करने के लिए अपना संपादक ID और पासवर्ड दर्ज करें।",
   phSearch:"शीर्षक, लेखक, मुख्य शब्द खोजें…", phCur:"वर्तमान पासवर्ड", phNew:"नया पासवर्ड"
 });

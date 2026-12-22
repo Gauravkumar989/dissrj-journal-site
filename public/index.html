@@ -273,6 +273,10 @@ a.q-card:hover{border-color:var(--sky);background:#f7fbff}
 .q-card.empty{background:var(--bg);border-style:dashed}
 .lockbox{border:1px dashed #cfd8ea;border-radius:12px;padding:1.2rem;background:#f8faff}
 .brd-row td{padding:.3rem!important}.brd-row input{font-size:.85rem}
+.st{display:inline-block;border-radius:50px;padding:.15rem .6rem;font-size:.74rem;font-weight:700;white-space:nowrap}
+.st-uploading{background:#eee;color:#666}.st-received{background:#e6f0ff;color:#1d4fb8}.st-under_review{background:#fff4d6;color:#8a5a00}
+.st-revision{background:#ffe9d6;color:#a14b00}.st-accepted{background:#e3f7ea;color:#16794a}.st-rejected{background:#fde8e8;color:#b42318}.st-published{background:#efe6ff;color:#5b2bb5}
+.sub-row td{vertical-align:top}.sub-note{font-size:.8rem;min-width:180px}
 </style>
 </head>
 <body>
@@ -564,27 +568,28 @@ a.q-card:hover{border-color:var(--sky);background:#f7fbff}
 <div class="page" id="p-submit" data-title="nSubmit">
   <div class="panel">
     <h2 class="panel-title" data-i18n="nSubmit">Submit Paper</h2><div class="rule"></div>
-    <p data-i18n="submitP2">Fill in the form and attach your paper. It goes straight to the editor's email inbox, and you'll get an email confirming we received it.</p>
-    <form id="subForm" class="row g-3" method="POST" enctype="multipart/form-data" novalidate>
-      <input type="hidden" name="_subject" id="fSubject" value="New Paper Submission – DISSRJ">
-      <input type="hidden" name="_template" value="table">
-      <input type="hidden" name="_next" id="fNext" value="">
-      <input type="hidden" name="_autoresponse" value="Thank you for submitting your paper to DISSRJ – Deepak: An International Social Science Research Journal (ISSN 2394-6563). We have received your manuscript and will email you after the initial review. For any query, WhatsApp +91 89502 96360.">
-      <input type="text" name="_honey" style="display:none" tabindex="-1" autocomplete="off">
-      <div class="col-md-6"><label class="form-label small fw-semibold" data-i18n="lName">Author name *</label><input class="form-control" name="Author Name" id="fName" required></div>
+    <p data-i18n="submitP3">Log in, fill in the form and attach your paper. It goes straight to the editorial team, and you get a Paper ID to follow its status.</p>
+    <div id="subGate" class="locked-gate text-center p-4 mb-3" style="display:none;border:1px dashed #cfd8ea;border-radius:14px;background:#f8faff">
+      <div style="font-size:2.4rem">🔒</div>
+      <h5 class="mt-2 mb-1" data-i18n="subGateT">Please log in to submit your paper</h5>
+      <p class="small text-muted mb-3" data-i18n="subGateP">Log in with your registered email, or register free in one minute. After login, the submission form opens here and you get a Paper ID to track your paper.</p>
+      <div class="d-flex flex-wrap gap-2 justify-content-center"><a class="btn btn-brand px-4" href="#login?next=submit" data-i18n="login">Login</a><a class="btn btn-outline-brand px-4" href="#register?next=submit" data-i18n="regFree">Register free</a></div>
+    </div>
+    <form id="subForm" class="row g-3" novalidate style="display:none">
+      <div class="col-md-6"><label class="form-label small fw-semibold" data-i18n="lName">Author name *</label><input class="form-control" name="name" id="fName" required></div>
       <div class="col-md-6"><label class="form-label small fw-semibold" data-i18n="lEmail">Email *</label><input class="form-control" name="email" id="fEmail" type="email" required></div>
-      <div class="col-md-6"><label class="form-label small fw-semibold" data-i18n="lMobile">Mobile / WhatsApp *</label><input class="form-control" name="Mobile" id="fMobile" inputmode="tel" pattern="[0-9+\s-]{10,15}" required></div>
-      <div class="col-md-6"><label class="form-label small fw-semibold" data-i18n="lDesig">Designation *</label><select class="form-select" name="Designation" required><option value="">—</option><option>Research Scholar (Ph.D.)</option><option>Assistant Professor</option><option>Associate Professor</option><option>Professor</option><option>Teacher / Lecturer</option><option>PG Student (M.A. / M.Com / LL.M. etc.)</option><option>Independent Researcher</option><option>Other</option></select></div>
-      <div class="col-12"><label class="form-label small fw-semibold" data-i18n="lInst">Institution / University & address *</label><input class="form-control" name="Institution" required></div>
-      <div class="col-md-6"><label class="form-label small fw-semibold" data-i18n="lCo">Co-author(s) (if any)</label><input class="form-control" name="Co-authors"></div>
-      <div class="col-md-3"><label class="form-label small fw-semibold" data-i18n="lSubj">Subject *</label><select class="form-select" name="Subject Area" id="subjSel" required></select></div>
-      <div class="col-md-3"><label class="form-label small fw-semibold" data-i18n="tLang">Language</label><select class="form-select" name="Language"><option>English</option><option>Hindi</option></select></div>
-      <div class="col-md-8"><label class="form-label small fw-semibold" data-i18n="lTitle">Paper title *</label><input class="form-control" name="Paper Title" id="fTitle" required></div>
-      <div class="col-md-4"><label class="form-label small fw-semibold" data-i18n="lType">Paper type</label><select class="form-select" name="Paper Type"><option>Research Paper</option><option>Review Article</option><option>Case Study</option><option>Book Review</option></select></div>
-      <div class="col-12"><label class="form-label small fw-semibold" data-i18n="lAbs">Abstract (150–250 words)</label><textarea class="form-control" name="Abstract" rows="4"></textarea></div>
+      <div class="col-md-6"><label class="form-label small fw-semibold" data-i18n="lMobile">Mobile / WhatsApp *</label><input class="form-control" name="mobile" id="fMobile" inputmode="tel" pattern="[0-9+\s-]{10,15}" required></div>
+      <div class="col-md-6"><label class="form-label small fw-semibold" data-i18n="lDesig">Designation *</label><select class="form-select" name="designation" required><option value="">—</option><option>Research Scholar (Ph.D.)</option><option>Assistant Professor</option><option>Associate Professor</option><option>Professor</option><option>Teacher / Lecturer</option><option>PG Student (M.A. / M.Com / LL.M. etc.)</option><option>Independent Researcher</option><option>Other</option></select></div>
+      <div class="col-12"><label class="form-label small fw-semibold" data-i18n="lInst">Institution / University & address *</label><input class="form-control" name="institution" required></div>
+      <div class="col-md-6"><label class="form-label small fw-semibold" data-i18n="lCo">Co-author(s) (if any)</label><input class="form-control" name="coauthors"></div>
+      <div class="col-md-3"><label class="form-label small fw-semibold" data-i18n="lSubj">Subject *</label><select class="form-select" name="subject" id="subjSel" required></select></div>
+      <div class="col-md-3"><label class="form-label small fw-semibold" data-i18n="tLang">Language</label><select class="form-select" name="language"><option>English</option><option>Hindi</option></select></div>
+      <div class="col-md-8"><label class="form-label small fw-semibold" data-i18n="lTitle">Paper title *</label><input class="form-control" name="title" id="fTitle" required></div>
+      <div class="col-md-4"><label class="form-label small fw-semibold" data-i18n="lType">Paper type</label><select class="form-select" name="paper_type"><option>Research Paper</option><option>Review Article</option><option>Case Study</option><option>Book Review</option></select></div>
+      <div class="col-12"><label class="form-label small fw-semibold" data-i18n="lAbs">Abstract (150–250 words)</label><textarea class="form-control" name="abstract" rows="4"></textarea></div>
       <div class="col-12"><label class="form-label small fw-semibold" data-i18n="lFile">Upload paper (Word .doc/.docx or PDF, max 10 MB) *</label><input class="form-control" type="file" name="attachment" id="fFile" accept=".doc,.docx,.pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/pdf" required></div>
       <div class="col-12"><div class="form-check"><input class="form-check-input" type="checkbox" id="decl" name="Declaration" value="Paper is original, unpublished and not under review elsewhere" required><label class="form-check-label small" for="decl" data-i18n="decl">I confirm the paper is original and not submitted elsewhere.</label></div></div>
-      <div class="col-12"><button type="submit" class="btn btn-brand w-100 py-3 fs-6" id="subBtn" data-i18n="sendPaper">Submit Paper</button></div>
+      <div class="col-12"><div class="prog" id="subProg" style="display:none"><div></div></div><button type="submit" class="btn btn-brand w-100 py-3 fs-6" id="subBtn" data-i18n="sendPaper">Submit Paper</button></div>
     </form>
     <div class="mt-4 p-3 rounded-3" style="background:#f5faff;border:1px solid var(--line)">
       <div class="small fw-semibold mb-2" style="color:var(--navy)" data-i18n="altSend">Or send your paper directly:</div>
@@ -604,8 +609,9 @@ a.q-card:hover{border-color:var(--sky);background:#f7fbff}
     <div style="font-size:3.5rem">✅</div>
     <h2 class="panel-title mt-2" data-i18n="thanksT">Paper Submitted Successfully</h2>
     <div class="rule mx-auto"></div>
-    <p data-i18n="thanksP">Thank you! Your paper has reached the editorial team. A confirmation email has been sent to you. You'll hear from us after the initial review.</p>
-    <div class="d-flex flex-wrap gap-2 justify-content-center mt-3"><a href="#home" class="btn btn-brand" data-i18n="nHome">Home</a><a data-wa target="_blank" rel="noopener" class="btn btn-wa">WhatsApp</a></div>
+    <p data-i18n="thanksP2">Thank you! Your paper has reached the editorial team. You'll hear from us after the initial review.</p>
+    <div id="subCode" class="mb-2"></div>
+    <div class="d-flex flex-wrap gap-2 justify-content-center mt-3"><a href="#paper-status" class="btn btn-sky" data-i18n="nStatus">Check Paper Status</a><a href="#home" class="btn btn-brand" data-i18n="nHome">Home</a><a data-wa target="_blank" rel="noopener" class="btn btn-wa">WhatsApp</a></div>
   </div>
 </div>
 
@@ -613,7 +619,8 @@ a.q-card:hover{border-color:var(--sky);background:#f7fbff}
 <div class="page" id="p-paper-status" data-title="nStatus">
   <div class="panel">
     <h2 class="panel-title" data-i18n="nStatus">Check Paper Status</h2><div class="rule"></div>
-    <p data-i18n="statusP">Enter your paper ID or title and we'll reply with its current status on WhatsApp.</p>
+    <div id="mySubs" class="mb-4"></div>
+    <p data-i18n="statusP2">Or send your Paper ID or title on WhatsApp and we'll reply with its status.</p>
     <form id="statusForm" class="row g-3">
       <div class="col-md-6"><input class="form-control" name="pid" data-ph="fPid" placeholder="Paper ID / title *" required></div>
       <div class="col-md-6"><input class="form-control" name="name" data-ph="fName" placeholder="Author name"></div>
@@ -710,6 +717,8 @@ a.q-card:hover{border-color:var(--sky);background:#f7fbff}
   <div class="panel auth-card">
     <h2 class="panel-title" data-i18n="myAcct">My Account</h2><div class="rule"></div>
     <div id="acctInfo" class="mb-3"></div>
+    <div id="acctSubs" class="mb-3"></div>
+    <a href="#submit" class="btn btn-gold w-100 mb-2" data-i18n="submitBtn">Submit Paper</a>
     <a href="#papers" class="btn btn-brand w-100 mb-2" data-i18n="browsePapers">Browse papers</a>
     <button class="btn btn-outline-brand w-100 mb-4" id="logoutBtn" type="button" data-i18n="logout">Logout</button>
     <h6 data-i18n="chPass">Change password</h6>
@@ -753,6 +762,7 @@ a.q-card:hover{border-color:var(--sky);background:#f7fbff}
       <ul class="nav nav-tabs adm-tabs mt-4" role="tablist">
         <li class="nav-item"><button class="nav-link active" data-bs-toggle="tab" data-bs-target="#tabPapers" type="button">Papers</button></li>
         <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tabForm" type="button" id="tabFormBtn">+ Upload paper</button></li>
+        <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tabSubs" type="button">Submissions <span class="badge bg-danger" id="subBadge" style="display:none"></span></button></li>
         <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tabUsers" type="button">Readers</button></li>
         <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tabDl" type="button">Downloads</button></li>
         <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tabSite" type="button">Site &amp; Board</button></li>
@@ -807,6 +817,14 @@ a.q-card:hover{border-color:var(--sky);background:#f7fbff}
         <!-- downloads -->
         <div class="tab-pane fade" id="tabDl">
           <div class="adm-scroll"><table class="adm-tbl"><thead><tr><th>Time (UTC)</th><th>Reader</th><th>Paper</th><th>IP</th></tr></thead><tbody id="admDl"></tbody></table></div>
+        </div>
+        <!-- paper submissions from authors -->
+        <div class="tab-pane fade" id="tabSubs">
+          <div class="d-flex flex-wrap gap-2 align-items-center mb-2">
+            <select class="form-select form-select-sm" id="subFilter" style="max-width:200px"><option value="">All submissions</option><option value="received">New (received)</option><option value="under_review">Under review</option><option value="revision">Revision needed</option><option value="accepted">Accepted</option><option value="rejected">Rejected</option><option value="published">Published</option><option value="uploading">Upload not finished</option></select>
+            <span class="small text-muted">Change the status and click Save: the author sees it under “Check Paper Status” (and gets an email, if email is set up).</span>
+          </div>
+          <div class="adm-scroll"><table class="adm-tbl"><thead><tr><th>Paper ID / date</th><th>Paper</th><th>Author</th><th>File</th><th>Status &amp; note to author</th><th></th></tr></thead><tbody id="admSubs"></tbody></table></div>
         </div>
         <!-- site details & editorial board -->
         <div class="tab-pane fade" id="tabSite">
@@ -1091,6 +1109,10 @@ Object.assign(HI, {
   myAcct:"मेरा खाता", browsePapers:"शोध पत्र देखें", chPass:"पासवर्ड बदलें", save:"सहेजें", adminT:"संपादक पैनल",
   edForgot:"संपादक ID या पासवर्ड भूल गए?", edForgotP:"मुख्य संपादक पंजीकृत मोबाइल पर भेजे गए OTP से नया ID और पासवर्ड सेट कर सकते हैं", sendOtp:"OTP भेजें", edReset:"नया लॉगिन सेट करें",
   archYearsP:"किसी वर्ष को चुनें और उसके चारों त्रैमासिक अंक देखें। सारांश सभी के लिए खुले हैं।",
+  subGateT:"शोध पत्र भेजने के लिए कृपया लॉगिन करें", subGateP:"अपने पंजीकृत ईमेल से लॉगिन करें या एक मिनट में निःशुल्क पंजीकरण करें। लॉगिन के बाद यहीं सबमिशन फ़ॉर्म खुलेगा और आपको शोध पत्र ID मिलेगी।",
+  submitP3:"लॉगिन करें, फ़ॉर्म भरें और अपना शोध पत्र संलग्न करें। यह सीधे संपादकीय टीम तक पहुँचता है और आपको स्थिति जानने के लिए शोध पत्र ID मिलती है।",
+  thanksP2:"धन्यवाद! आपका शोध पत्र संपादकीय टीम तक पहुँच गया है। प्रारंभिक समीक्षा के बाद हम आपसे संपर्क करेंगे।",
+  statusP2:"या अपना शोध पत्र ID या शीर्षक व्हाट्सएप पर भेजें, हम स्थिति बताएँगे।",
   edLogin:"संपादक लॉगिन", edId:"संपादक ID", edLoginP:"केवल संपादक के लिए। शोध पत्र अपलोड एवं प्रबंधित करने के लिए अपना संपादक ID और पासवर्ड दर्ज करें।",
   phSearch:"शीर्षक, लेखक, मुख्य शब्द खोजें…", phCur:"वर्तमान पासवर्ड", phNew:"नया पासवर्ड"
 });
@@ -1194,30 +1216,6 @@ document.addEventListener("click",e=>{
 });
 
 /* ---------- forms ---------- */
-/* Submit form → FormSubmit (emails the paper with attachment to the editor) */
-const sub=$("#subForm");
-sub.action = `https://formsubmit.co/${CONFIG.email}`;
-sub.addEventListener("submit",e=>{
-  const hi=LANG==="hi";
-  const f=$("#fFile").files[0];
-  let bad=[...sub.querySelectorAll("[required]")].find(el=>el.type==="checkbox"?!el.checked:!el.value.trim());
-  if(!bad && !/\S+@\S+\.\S+/.test($("#fEmail").value)) bad=$("#fEmail");
-  if(!bad && !/^[0-9+\s-]{10,15}$/.test($("#fMobile").value.trim())) bad=$("#fMobile");
-  if(bad){ e.preventDefault(); bad.classList.add("is-invalid"); bad.focus(); toast(hi?"कृपया सभी आवश्यक (*) जानकारी सही भरें।":"Please fill in all required (*) fields correctly."); return; }
-  if(f && f.size>10*1024*1024){ e.preventDefault(); toast(hi?"फ़ाइल 10 MB से छोटी होनी चाहिए।":"File must be smaller than 10 MB."); return; }
-  if(f && !/\.(docx?|pdf)$/i.test(f.name)){ e.preventDefault(); toast(hi?"केवल Word या PDF फ़ाइल अपलोड करें।":"Please upload a Word or PDF file only."); return; }
-  $("#fSubject").value = `New Paper Submission – DISSRJ – ${$("#fTitle").value.trim()} – ${$("#fName").value.trim()}`;
-  const base = location.origin && location.origin.startsWith("http") ? location.origin + location.pathname.replace(/[^/]*$/,"") : "";
-  $("#fNext").value = base ? base + "#thank-you" : "";
-  if(window.self!==window.top){ // preview window: posting is blocked here — use Gmail instead
-    e.preventDefault();
-    window.open(GMAIL(`Paper Submission – ${$("#fTitle").value}`, [...new FormData(sub)].filter(([k])=>!k.startsWith("_")&&k!=="attachment").map(([k,v])=>`${k}: ${v}`).join("\n")+"\n\n[Please attach your paper file]"),"_blank");
-    toast(hi?"Gmail खुल रहा है — अपनी फ़ाइल संलग्न करके भेजें।":"Opening Gmail — attach your file and press Send.",7000); return;
-  }
-  $("#subBtn").disabled=true; $("#subBtn").textContent = hi?"भेजा जा रहा है…":"Uploading… please wait";
-});
-sub.addEventListener("input",e=>e.target.classList.remove("is-invalid"));
-
 $("#statusForm").addEventListener("submit",e=>{
   e.preventDefault(); const f=e.target;
   if(!f.pid.value.trim()){toast(LANG==="hi"?"कृपया शोध पत्र ID या शीर्षक लिखें।":"Please enter your paper ID or title.");return;}
@@ -1250,29 +1248,30 @@ const fmtSize = b => b>1048576 ? (b/1048576).toFixed(1)+" MB" : Math.max(1,Math.
 const dlUrl = (id,view) => `/api/papers/${id}/download${view?"?view=1":""}`;
 /* full PDF: fetched in parts and joined in the browser (works on Vercel for any size) */
 let PDF_BUSY=false;
-async function getPdf(id, view){
+async function fetchFile(base, view, logQs=""){
   if(PDF_BUSY) return; PDF_BUSY=true;
   const win = view ? window.open("", "_blank") : null;
   if(win) win.document.write("<p style='font-family:sans-serif;padding:2rem'>Opening the paper…</p>");
   try{
-    const info=await api(`/api/papers/${id}/file${view?"":"?log=1"}`);
-    toast(tx("Preparing the PDF…","PDF तैयार हो रही है…"));
+    const info=await api(base+logQs);
+    toast(tx("Preparing the file…","फ़ाइल तैयार हो रही है…"));
     const parts=[];
     for(let i=0;i<info.parts;i++){
-      const r=await fetch(`/api/papers/${id}/file/${i}`,{credentials:"same-origin"});
+      const r=await fetch(`${base}/${i}`,{credentials:"same-origin"});
       if(!r.ok) throw new Error(tx("Could not load the PDF. Please try again.","PDF लोड नहीं हो सकी। फिर से प्रयास करें।"));
       parts.push(await r.arrayBuffer());
     }
-    const url=URL.createObjectURL(new Blob(parts,{type:"application/pdf"}));
+    const url=URL.createObjectURL(new Blob(parts,{type:/\.pdf$/i.test(info.name)?"application/pdf":"application/octet-stream"}));
     if(win){ win.location.href=url; }
     else { const a=document.createElement("a"); a.href=url; a.download=info.name; document.body.appendChild(a); a.click(); a.remove(); toast(tx("Download started.","डाउनलोड शुरू हो गया।")); }
     setTimeout(()=>URL.revokeObjectURL(url), 120000);
   }catch(err){
     if(win) win.close();
-    if(err.status===401){ location.hash="login?next=paper/"+id; return; }
+    if(err.status===401 && /\/api\/papers\/(\d+)/.test(base)){ location.hash="login?next=paper/"+base.match(/papers\/(\d+)/)[1]; return; }
     toast(esc(err.message));
   }finally{ PDF_BUSY=false; }
 }
+const getPdf = (id, view) => fetchFile(`/api/papers/${id}/file`, view, view ? "" : "?log=1");
 document.addEventListener("click",e=>{
   const a=e.target.closest("a[data-pdf]"); if(!a) return;
   e.preventDefault(); getPdf(a.dataset.pdf, a.dataset.view==="1");
@@ -1466,11 +1465,11 @@ $("#admLoginForm").addEventListener("submit",async e=>{
 });
 $("#admLogout").onclick=async()=>{ try{await api("/api/admin/logout",{method:"POST"});}catch(e){} ME.admin=false; drawEdLink(); openAdmin(); };
 
-function loadAdmin(){ admStats(); admPapers(); admUsers(); admDownloads(); fillSiteForm(); }
+function loadAdmin(){ admStats(); admPapers(); admUsers(); admDownloads(); fillSiteForm(); admSubs(); }
 async function admStats(){
   try{ const s=await api("/api/admin/stats");
-    $("#admStats").innerHTML=[["Papers",s.papers],["Registered readers",s.users],["Downloads",s.downloads],["Abstract views",s.views]]
-      .map(([k,v])=>`<div class="col-6 col-md-3"><div class="adm-stat"><b>${v}</b><span>${k}</span></div></div>`).join("");
+    $("#admStats").innerHTML=[["Papers",s.papers],["New submissions",s.new_submissions],["Registered readers",s.users],["Downloads",s.downloads],["Abstract views",s.views]]
+      .map(([k,v])=>`<div class="col-6 col-md"><div class="adm-stat"><b>${v}</b><span>${k}</span></div></div>`).join("");
   }catch(e){}
 }
 async function admPapers(){
@@ -1693,21 +1692,99 @@ function autoIssue(){
 }
 PF.year.addEventListener("change",autoIssue); PF.issue_no.addEventListener("change",autoIssue);
 
+/* ---------- paper submissions (authors log in first) ---------- */
+const ST_LABEL = {uploading:["Upload not finished","अपलोड अधूरा"], received:["Received","प्राप्त"], under_review:["Under review","समीक्षा में"],
+  revision:["Revision needed","संशोधन आवश्यक"], accepted:["Accepted","स्वीकृत"], rejected:["Not accepted","अस्वीकृत"], published:["Published","प्रकाशित"]};
+const stPill = st => `<span class="st st-${esc(st)}">${esc(tx(...(ST_LABEL[st]||[st])))}</span>`;
+const SF=$("#subForm");
+function drawSubmit(){
+  const ok=!!ME.user; $("#subGate").style.display=ok?"none":""; SF.style.display=ok?"":"none";
+  if(ok){ [["name",ME.user.name],["email",ME.user.email],["mobile",ME.user.phone],["institution",ME.user.institution]].forEach(([k,v])=>{ if(SF[k] && !SF[k].value) SF[k].value=v||""; }); }
+}
+SF.addEventListener("input",e=>e.target.classList.remove("is-invalid"));
+SF.addEventListener("submit",async e=>{
+  e.preventDefault();
+  const f=$("#fFile").files[0], need=[...SF.querySelectorAll("[required]")];
+  let bad=need.find(el=>el.type==="checkbox"?!el.checked:el.type==="file"?!el.files.length:!el.value.trim());
+  if(!bad && !/\S+@\S+\.\S+/.test(SF.email.value)) bad=SF.email;
+  if(!bad && !/^[0-9+\s-]{10,15}$/.test(SF.mobile.value.trim())) bad=SF.mobile;
+  if(bad){ bad.classList.add("is-invalid"); bad.focus(); toast(tx("Please fill in all required (*) fields correctly.","कृपया सभी आवश्यक (*) जानकारी सही भरें।")); return; }
+  if(f.size>10*1024*1024){ toast(tx("File must be smaller than 10 MB.","फ़ाइल 10 MB से छोटी होनी चाहिए।")); return; }
+  if(!/\.(docx?|pdf)$/i.test(f.name)){ toast(tx("Please upload a Word or PDF file only.","केवल Word या PDF फ़ाइल अपलोड करें।")); return; }
+  const btn=$("#subBtn"), bar=$("#subProg"), fill=bar.firstElementChild; btn.disabled=true; bar.style.display="block"; fill.style.width="0";
+  const old=btn.innerHTML; btn.innerHTML=tx("Uploading… please wait","भेजा जा रहा है…");
+  try{
+    const json=Object.fromEntries([...new FormData(SF)].filter(([k])=>k!=="attachment" && k!=="Declaration"));
+    const {id,code}=await api("/api/submissions",{json});
+    const upload=[...crypto.getRandomValues(new Uint8Array(12))].map(b=>b.toString(16).padStart(2,"0")).join("");
+    const total=Math.max(1,Math.ceil(f.size/PART));
+    for(let i=0;i<total;i++) await sendPart(`/api/submissions/${id}/file?upload=${upload}&part=${i}&total=${total}&name=${encodeURIComponent(f.name)}`,
+      f.slice(i*PART,(i+1)*PART), n=>fill.style.width=((i*PART+n)/f.size*100)+"%");
+    SF.reset(); drawSubmit();
+    $("#subCode").innerHTML=`<div class="d-inline-block px-4 py-3 rounded-3" style="background:#f5faff;border:1px solid var(--line)">${tx("Your Paper ID","आपकी शोध पत्र ID")}: <b style="font-size:1.3rem;color:var(--navy)">${esc(code)}</b><div class="small text-muted">${tx("Keep it for your records.","इसे संभाल कर रखें।")}</div></div>`;
+    location.hash="thank-you";
+  }catch(err){
+    if(err.status===401){ location.hash="login?next=submit"; return; }
+    toast(esc(err.message));
+  }finally{ btn.disabled=false; btn.innerHTML=old; bar.style.display="none"; }
+});
+async function loadMySubs(box, withTitle){
+  if(!ME.user){ box.innerHTML = withTitle ? `<div class="small p-3 rounded-3 mb-2" style="background:#f8faff;border:1px dashed #cfd8ea">${tx("Submitted your paper on this website? ","इस वेबसाइट पर शोध पत्र भेजा है? ")}<a href="#login?next=paper-status">${t("login")}</a> ${tx("to see its status here.","करें और यहाँ उसकी स्थिति देखें।")}</div>` : ""; return; }
+  try{
+    const {submissions}=await api("/api/submissions/mine");
+    box.innerHTML = submissions.length ? `<h6 class="mb-2">${tx("My submitted papers","मेरे भेजे गए शोध पत्र")}</h6><div class="adm-scroll"><table class="adm-tbl"><thead><tr><th>${tx("Paper ID","ID")}</th><th>${tx("Title","शीर्षक")}</th><th>${tx("Status","स्थिति")}</th></tr></thead><tbody>`+
+      submissions.map(x=>`<tr class="sub-row"><td class="text-nowrap"><b>${esc(x.code||"")}</b><div class="text-muted small">${esc((x.created_at||"").slice(0,10))}</div></td><td>${esc(x.title)}</td><td>${stPill(x.status)}${x.note?`<div class="small mt-1">${esc(x.note)}</div>`:""}</td></tr>`).join("")+`</tbody></table></div>`
+      : (withTitle ? `<div class="small text-muted">${tx("You have not submitted a paper on this website yet.","आपने अभी तक इस वेबसाइट पर कोई शोध पत्र नहीं भेजा है।")} <a href="#submit">${t("submitBtn")}</a></div>` : "");
+  }catch(e){ box.innerHTML=""; }
+}
+
+/* editor: submissions tab */
+let ADM_SUBS=[];
+async function admSubs(){
+  try{ ADM_SUBS=(await api("/api/admin/submissions")).submissions; drawAdmSubs(); }catch(e){}
+}
+function drawAdmSubs(){
+  const fl=$("#subFilter").value, list=ADM_SUBS.filter(x=>!fl||x.status===fl);
+  const nw=ADM_SUBS.filter(x=>x.status==="received").length; $("#subBadge").textContent=nw; $("#subBadge").style.display=nw?"":"none";
+  $("#admSubs").innerHTML = list.length ? list.map(x=>`<tr class="sub-row">
+    <td class="text-nowrap"><b>${esc(x.code||"")}</b><div class="text-muted">${esc((x.created_at||"").slice(0,16))}</div></td>
+    <td style="min-width:220px"><b>${esc(x.title)}</b><div class="text-muted">${esc([x.paper_type,x.subject,x.language].filter(Boolean).join(" · "))}</div>${x.abstract?`<details><summary class="small">Abstract</summary><div class="small">${esc(x.abstract)}</div></details>`:""}</td>
+    <td style="min-width:180px"><b>${esc(x.name)}</b>${x.coauthors?`<div class="small">+ ${esc(x.coauthors)}</div>`:""}<div class="small">${esc(x.designation||"")}</div><div class="small">${esc(x.institution||"")}</div>
+      <div class="small"><a href="mailto:${esc(x.email)}">${esc(x.email)}</a></div><div class="small"><a href="https://wa.me/${esc(String(x.mobile||"").replace(/\D/g,"").replace(/^(\d{10})$/,"91$1"))}" target="_blank" rel="noopener">${esc(x.mobile||"")}</a></div></td>
+    <td class="text-nowrap">${x.file_name?`<a href="#" class="pill ok" data-subfile="${x.id}">⬇ ${esc((x.file_name.match(/\.\w+$/)||[""])[0].toUpperCase().slice(1))} ${fmtSize(x.file_size)}</a>`:'<span class="pill no">none</span>'}</td>
+    <td><select class="form-select form-select-sm mb-1" data-subst="${x.id}">${Object.keys(ST_LABEL).filter(k=>k!=="uploading"||x.status==="uploading").map(k=>`<option value="${k}" ${k===x.status?"selected":""}>${ST_LABEL[k][0]}</option>`).join("")}</select>
+      <textarea class="form-control form-control-sm sub-note" rows="2" data-subnote="${x.id}" placeholder="Note to the author (optional)">${esc(x.note||"")}</textarea></td>
+    <td class="text-nowrap"><button class="btn btn-sm btn-brand" data-subsave="${x.id}">Save</button> <button class="btn btn-sm btn-outline-danger" data-subdel="${x.id}" data-code="${esc(x.code||"")}">Delete</button></td>
+  </tr>`).join("") : `<tr><td colspan="6" class="text-muted p-3">No submissions yet. Authors submit from the “Submit Paper” page after logging in.</td></tr>`;
+}
+$("#subFilter").addEventListener("change",drawAdmSubs);
+$("#admSubs").addEventListener("click",async e=>{
+  const b=e.target.closest("[data-subsave],[data-subdel],[data-subfile]"); if(!b) return; e.preventDefault();
+  try{
+    if(b.dataset.subsave){ const id=b.dataset.subsave; await api(`/api/admin/submissions/${id}`,{method:"PATCH",json:{status:$(`[data-subst="${id}"]`).value,note:$(`[data-subnote="${id}"]`).value}}); toast("Status saved. The author can see it now."); admSubs(); admStats(); }
+    if(b.dataset.subdel){ if(!confirm(`Delete submission ${b.dataset.code} and its file? This cannot be undone.`)) return; await api(`/api/admin/submissions/${b.dataset.subdel}`,{method:"DELETE"}); toast("Submission deleted."); admSubs(); }
+    if(b.dataset.subfile) await fetchFile(`/api/admin/submissions/${b.dataset.subfile}/file`, false);
+  }catch(err){ toast(esc(err.message)); }
+});
+
 /* ---------- called by the router on every page change ---------- */
 function onRoute(r){
   if(r==="paper") showPaper(ROUTE_ARG);
   if(r==="papers"){ const i=ROUTE_QS.get("issue"); loadIssueList().then(()=>{ if(i!==null) $("#issueFilter").value=i; loadPapers(); }); }
   if(r==="archives") loadIssueList();
   if(r==="admin") openAdmin();
-  if(!ME_READY && (r==="account"||r==="login"||r==="register")) return;   // wait until we know who is logged in
+  if(!ME_READY && ["account","login","register","submit","paper-status"].includes(r)) return;   // wait until we know who is logged in
+  if(r==="submit") drawSubmit();
+  if(r==="paper-status") loadMySubs($("#mySubs"), true);
   if(r==="account"){
     if(!ME.user){ location.hash="login?next=account"; return; }
+    loadMySubs($("#acctSubs"), false);
     $("#acctInfo").innerHTML=`<table class="tbl"><tr><td>${tx("Name","नाम")}</td><td>${esc(ME.user.name)}</td></tr><tr><td>Email</td><td>${esc(ME.user.email)}</td></tr>${ME.user.institution?`<tr><td>${tx("Institution","संस्थान")}</td><td>${esc(ME.user.institution)}</td></tr>`:""}</table>`;
   }
   if((r==="login"||r==="register") && ME.user && !ROUTE_QS.get("next")) location.hash="account";
 }
 loadSettings();
-refreshMe().then(()=>{ ME_READY=true; loadCurrentIssue(); if(["paper","papers","account","login","register"].includes(curRoute)) onRoute(curRoute); });
+refreshMe().then(()=>{ ME_READY=true; loadCurrentIssue(); if(["paper","papers","account","login","register","submit","paper-status"].includes(curRoute)) onRoute(curRoute); });
 
 /* ---------- start ---------- */
 let saved="en"; try{saved=localStorage.getItem("dissrj-lang")||"en"}catch(e){}

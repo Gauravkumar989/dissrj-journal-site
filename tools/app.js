@@ -20,29 +20,30 @@ const fmtSize = b => b>1048576 ? (b/1048576).toFixed(1)+" MB" : Math.max(1,Math.
 const dlUrl = (id,view) => `/api/papers/${id}/download${view?"?view=1":""}`;
 /* full PDF: fetched in parts and joined in the browser (works on Vercel for any size) */
 let PDF_BUSY=false;
-async function getPdf(id, view){
+async function fetchFile(base, view, logQs=""){
   if(PDF_BUSY) return; PDF_BUSY=true;
   const win = view ? window.open("", "_blank") : null;
   if(win) win.document.write("<p style='font-family:sans-serif;padding:2rem'>Opening the paper…</p>");
   try{
-    const info=await api(`/api/papers/${id}/file${view?"":"?log=1"}`);
-    toast(tx("Preparing the PDF…","PDF तैयार हो रही है…"));
+    const info=await api(base+logQs);
+    toast(tx("Preparing the file…","फ़ाइल तैयार हो रही है…"));
     const parts=[];
     for(let i=0;i<info.parts;i++){
-      const r=await fetch(`/api/papers/${id}/file/${i}`,{credentials:"same-origin"});
+      const r=await fetch(`${base}/${i}`,{credentials:"same-origin"});
       if(!r.ok) throw new Error(tx("Could not load the PDF. Please try again.","PDF लोड नहीं हो सकी। फिर से प्रयास करें।"));
       parts.push(await r.arrayBuffer());
     }
-    const url=URL.createObjectURL(new Blob(parts,{type:"application/pdf"}));
+    const url=URL.createObjectURL(new Blob(parts,{type:/\.pdf$/i.test(info.name)?"application/pdf":"application/octet-stream"}));
     if(win){ win.location.href=url; }
     else { const a=document.createElement("a"); a.href=url; a.download=info.name; document.body.appendChild(a); a.click(); a.remove(); toast(tx("Download started.","डाउनलोड शुरू हो गया।")); }
     setTimeout(()=>URL.revokeObjectURL(url), 120000);
   }catch(err){
     if(win) win.close();
-    if(err.status===401){ location.hash="login?next=paper/"+id; return; }
+    if(err.status===401 && /\/api\/papers\/(\d+)/.test(base)){ location.hash="login?next=paper/"+base.match(/papers\/(\d+)/)[1]; return; }
     toast(esc(err.message));
   }finally{ PDF_BUSY=false; }
 }
+const getPdf = (id, view) => fetchFile(`/api/papers/${id}/file`, view, view ? "" : "?log=1");
 document.addEventListener("click",e=>{
   const a=e.target.closest("a[data-pdf]"); if(!a) return;
   e.preventDefault(); getPdf(a.dataset.pdf, a.dataset.view==="1");
@@ -236,11 +237,11 @@ $("#admLoginForm").addEventListener("submit",async e=>{
 });
 $("#admLogout").onclick=async()=>{ try{await api("/api/admin/logout",{method:"POST"});}catch(e){} ME.admin=false; drawEdLink(); openAdmin(); };
 
-function loadAdmin(){ admStats(); admPapers(); admUsers(); admDownloads(); fillSiteForm(); }
+function loadAdmin(){ admStats(); admPapers(); admUsers(); admDownloads(); fillSiteForm(); admSubs(); }
 async function admStats(){
   try{ const s=await api("/api/admin/stats");
-    $("#admStats").innerHTML=[["Papers",s.papers],["Registered readers",s.users],["Downloads",s.downloads],["Abstract views",s.views]]
-      .map(([k,v])=>`<div class="col-6 col-md-3"><div class="adm-stat"><b>${v}</b><span>${k}</span></div></div>`).join("");
+    $("#admStats").innerHTML=[["Papers",s.papers],["New submissions",s.new_submissions],["Registered readers",s.users],["Downloads",s.downloads],["Abstract views",s.views]]
+      .map(([k,v])=>`<div class="col-6 col-md"><div class="adm-stat"><b>${v}</b><span>${k}</span></div></div>`).join("");
   }catch(e){}
 }
 async function admPapers(){
@@ -463,18 +464,96 @@ function autoIssue(){
 }
 PF.year.addEventListener("change",autoIssue); PF.issue_no.addEventListener("change",autoIssue);
 
+/* ---------- paper submissions (authors log in first) ---------- */
+const ST_LABEL = {uploading:["Upload not finished","अपलोड अधूरा"], received:["Received","प्राप्त"], under_review:["Under review","समीक्षा में"],
+  revision:["Revision needed","संशोधन आवश्यक"], accepted:["Accepted","स्वीकृत"], rejected:["Not accepted","अस्वीकृत"], published:["Published","प्रकाशित"]};
+const stPill = st => `<span class="st st-${esc(st)}">${esc(tx(...(ST_LABEL[st]||[st])))}</span>`;
+const SF=$("#subForm");
+function drawSubmit(){
+  const ok=!!ME.user; $("#subGate").style.display=ok?"none":""; SF.style.display=ok?"":"none";
+  if(ok){ [["name",ME.user.name],["email",ME.user.email],["mobile",ME.user.phone],["institution",ME.user.institution]].forEach(([k,v])=>{ if(SF[k] && !SF[k].value) SF[k].value=v||""; }); }
+}
+SF.addEventListener("input",e=>e.target.classList.remove("is-invalid"));
+SF.addEventListener("submit",async e=>{
+  e.preventDefault();
+  const f=$("#fFile").files[0], need=[...SF.querySelectorAll("[required]")];
+  let bad=need.find(el=>el.type==="checkbox"?!el.checked:el.type==="file"?!el.files.length:!el.value.trim());
+  if(!bad && !/\S+@\S+\.\S+/.test(SF.email.value)) bad=SF.email;
+  if(!bad && !/^[0-9+\s-]{10,15}$/.test(SF.mobile.value.trim())) bad=SF.mobile;
+  if(bad){ bad.classList.add("is-invalid"); bad.focus(); toast(tx("Please fill in all required (*) fields correctly.","कृपया सभी आवश्यक (*) जानकारी सही भरें।")); return; }
+  if(f.size>10*1024*1024){ toast(tx("File must be smaller than 10 MB.","फ़ाइल 10 MB से छोटी होनी चाहिए।")); return; }
+  if(!/\.(docx?|pdf)$/i.test(f.name)){ toast(tx("Please upload a Word or PDF file only.","केवल Word या PDF फ़ाइल अपलोड करें।")); return; }
+  const btn=$("#subBtn"), bar=$("#subProg"), fill=bar.firstElementChild; btn.disabled=true; bar.style.display="block"; fill.style.width="0";
+  const old=btn.innerHTML; btn.innerHTML=tx("Uploading… please wait","भेजा जा रहा है…");
+  try{
+    const json=Object.fromEntries([...new FormData(SF)].filter(([k])=>k!=="attachment" && k!=="Declaration"));
+    const {id,code}=await api("/api/submissions",{json});
+    const upload=[...crypto.getRandomValues(new Uint8Array(12))].map(b=>b.toString(16).padStart(2,"0")).join("");
+    const total=Math.max(1,Math.ceil(f.size/PART));
+    for(let i=0;i<total;i++) await sendPart(`/api/submissions/${id}/file?upload=${upload}&part=${i}&total=${total}&name=${encodeURIComponent(f.name)}`,
+      f.slice(i*PART,(i+1)*PART), n=>fill.style.width=((i*PART+n)/f.size*100)+"%");
+    SF.reset(); drawSubmit();
+    $("#subCode").innerHTML=`<div class="d-inline-block px-4 py-3 rounded-3" style="background:#f5faff;border:1px solid var(--line)">${tx("Your Paper ID","आपकी शोध पत्र ID")}: <b style="font-size:1.3rem;color:var(--navy)">${esc(code)}</b><div class="small text-muted">${tx("Keep it for your records.","इसे संभाल कर रखें।")}</div></div>`;
+    location.hash="thank-you";
+  }catch(err){
+    if(err.status===401){ location.hash="login?next=submit"; return; }
+    toast(esc(err.message));
+  }finally{ btn.disabled=false; btn.innerHTML=old; bar.style.display="none"; }
+});
+async function loadMySubs(box, withTitle){
+  if(!ME.user){ box.innerHTML = withTitle ? `<div class="small p-3 rounded-3 mb-2" style="background:#f8faff;border:1px dashed #cfd8ea">${tx("Submitted your paper on this website? ","इस वेबसाइट पर शोध पत्र भेजा है? ")}<a href="#login?next=paper-status">${t("login")}</a> ${tx("to see its status here.","करें और यहाँ उसकी स्थिति देखें।")}</div>` : ""; return; }
+  try{
+    const {submissions}=await api("/api/submissions/mine");
+    box.innerHTML = submissions.length ? `<h6 class="mb-2">${tx("My submitted papers","मेरे भेजे गए शोध पत्र")}</h6><div class="adm-scroll"><table class="adm-tbl"><thead><tr><th>${tx("Paper ID","ID")}</th><th>${tx("Title","शीर्षक")}</th><th>${tx("Status","स्थिति")}</th></tr></thead><tbody>`+
+      submissions.map(x=>`<tr class="sub-row"><td class="text-nowrap"><b>${esc(x.code||"")}</b><div class="text-muted small">${esc((x.created_at||"").slice(0,10))}</div></td><td>${esc(x.title)}</td><td>${stPill(x.status)}${x.note?`<div class="small mt-1">${esc(x.note)}</div>`:""}</td></tr>`).join("")+`</tbody></table></div>`
+      : (withTitle ? `<div class="small text-muted">${tx("You have not submitted a paper on this website yet.","आपने अभी तक इस वेबसाइट पर कोई शोध पत्र नहीं भेजा है।")} <a href="#submit">${t("submitBtn")}</a></div>` : "");
+  }catch(e){ box.innerHTML=""; }
+}
+
+/* editor: submissions tab */
+let ADM_SUBS=[];
+async function admSubs(){
+  try{ ADM_SUBS=(await api("/api/admin/submissions")).submissions; drawAdmSubs(); }catch(e){}
+}
+function drawAdmSubs(){
+  const fl=$("#subFilter").value, list=ADM_SUBS.filter(x=>!fl||x.status===fl);
+  const nw=ADM_SUBS.filter(x=>x.status==="received").length; $("#subBadge").textContent=nw; $("#subBadge").style.display=nw?"":"none";
+  $("#admSubs").innerHTML = list.length ? list.map(x=>`<tr class="sub-row">
+    <td class="text-nowrap"><b>${esc(x.code||"")}</b><div class="text-muted">${esc((x.created_at||"").slice(0,16))}</div></td>
+    <td style="min-width:220px"><b>${esc(x.title)}</b><div class="text-muted">${esc([x.paper_type,x.subject,x.language].filter(Boolean).join(" · "))}</div>${x.abstract?`<details><summary class="small">Abstract</summary><div class="small">${esc(x.abstract)}</div></details>`:""}</td>
+    <td style="min-width:180px"><b>${esc(x.name)}</b>${x.coauthors?`<div class="small">+ ${esc(x.coauthors)}</div>`:""}<div class="small">${esc(x.designation||"")}</div><div class="small">${esc(x.institution||"")}</div>
+      <div class="small"><a href="mailto:${esc(x.email)}">${esc(x.email)}</a></div><div class="small"><a href="https://wa.me/${esc(String(x.mobile||"").replace(/\D/g,"").replace(/^(\d{10})$/,"91$1"))}" target="_blank" rel="noopener">${esc(x.mobile||"")}</a></div></td>
+    <td class="text-nowrap">${x.file_name?`<a href="#" class="pill ok" data-subfile="${x.id}">⬇ ${esc((x.file_name.match(/\.\w+$/)||[""])[0].toUpperCase().slice(1))} ${fmtSize(x.file_size)}</a>`:'<span class="pill no">none</span>'}</td>
+    <td><select class="form-select form-select-sm mb-1" data-subst="${x.id}">${Object.keys(ST_LABEL).filter(k=>k!=="uploading"||x.status==="uploading").map(k=>`<option value="${k}" ${k===x.status?"selected":""}>${ST_LABEL[k][0]}</option>`).join("")}</select>
+      <textarea class="form-control form-control-sm sub-note" rows="2" data-subnote="${x.id}" placeholder="Note to the author (optional)">${esc(x.note||"")}</textarea></td>
+    <td class="text-nowrap"><button class="btn btn-sm btn-brand" data-subsave="${x.id}">Save</button> <button class="btn btn-sm btn-outline-danger" data-subdel="${x.id}" data-code="${esc(x.code||"")}">Delete</button></td>
+  </tr>`).join("") : `<tr><td colspan="6" class="text-muted p-3">No submissions yet. Authors submit from the “Submit Paper” page after logging in.</td></tr>`;
+}
+$("#subFilter").addEventListener("change",drawAdmSubs);
+$("#admSubs").addEventListener("click",async e=>{
+  const b=e.target.closest("[data-subsave],[data-subdel],[data-subfile]"); if(!b) return; e.preventDefault();
+  try{
+    if(b.dataset.subsave){ const id=b.dataset.subsave; await api(`/api/admin/submissions/${id}`,{method:"PATCH",json:{status:$(`[data-subst="${id}"]`).value,note:$(`[data-subnote="${id}"]`).value}}); toast("Status saved. The author can see it now."); admSubs(); admStats(); }
+    if(b.dataset.subdel){ if(!confirm(`Delete submission ${b.dataset.code} and its file? This cannot be undone.`)) return; await api(`/api/admin/submissions/${b.dataset.subdel}`,{method:"DELETE"}); toast("Submission deleted."); admSubs(); }
+    if(b.dataset.subfile) await fetchFile(`/api/admin/submissions/${b.dataset.subfile}/file`, false);
+  }catch(err){ toast(esc(err.message)); }
+});
+
 /* ---------- called by the router on every page change ---------- */
 function onRoute(r){
   if(r==="paper") showPaper(ROUTE_ARG);
   if(r==="papers"){ const i=ROUTE_QS.get("issue"); loadIssueList().then(()=>{ if(i!==null) $("#issueFilter").value=i; loadPapers(); }); }
   if(r==="archives") loadIssueList();
   if(r==="admin") openAdmin();
-  if(!ME_READY && (r==="account"||r==="login"||r==="register")) return;   // wait until we know who is logged in
+  if(!ME_READY && ["account","login","register","submit","paper-status"].includes(r)) return;   // wait until we know who is logged in
+  if(r==="submit") drawSubmit();
+  if(r==="paper-status") loadMySubs($("#mySubs"), true);
   if(r==="account"){
     if(!ME.user){ location.hash="login?next=account"; return; }
+    loadMySubs($("#acctSubs"), false);
     $("#acctInfo").innerHTML=`<table class="tbl"><tr><td>${tx("Name","नाम")}</td><td>${esc(ME.user.name)}</td></tr><tr><td>Email</td><td>${esc(ME.user.email)}</td></tr>${ME.user.institution?`<tr><td>${tx("Institution","संस्थान")}</td><td>${esc(ME.user.institution)}</td></tr>`:""}</table>`;
   }
   if((r==="login"||r==="register") && ME.user && !ROUTE_QS.get("next")) location.hash="account";
 }
 loadSettings();
-refreshMe().then(()=>{ ME_READY=true; loadCurrentIssue(); if(["paper","papers","account","login","register"].includes(curRoute)) onRoute(curRoute); });
+refreshMe().then(()=>{ ME_READY=true; loadCurrentIssue(); if(["paper","papers","account","login","register","submit","paper-status"].includes(curRoute)) onRoute(curRoute); });

@@ -22,6 +22,9 @@ const CHUNK = 3 * 1024 * 1024;               // PDFs are stored and sent in 3 MB
 const COOKIE_SECURE = process.env.COOKIE_SECURE === "true" || !!process.env.VERCEL;
 /* the chief editor's authorized mobile: OTPs for login changes go only here */
 const OWNER_PHONE = String(process.env.OWNER_PHONE || "8950296360").replace(/\D/g, "").slice(-10);
+/* the chief editor's email: OTP copy (if email is set up) and new-submission notices */
+const OWNER_EMAIL = process.env.OWNER_EMAIL || process.env.SMTP_USER || "";
+const SUB_MAX_MB = Number(process.env.SUBMISSION_MAX_MB || 10);
 const NOW = `to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS')`;
 const NUM = col => `NULLIF(regexp_replace(${col},'[^0-9]','','g'),'')::int`;
 const ORDER = `ORDER BY ${NUM("year")} DESC NULLS LAST, ${NUM("issue_no")} DESC NULLS LAST, sort_order, id`;
@@ -66,6 +69,18 @@ async function init() {
   CREATE TABLE IF NOT EXISTS otps(id SERIAL PRIMARY KEY, purpose TEXT NOT NULL, code_hash TEXT NOT NULL,
     expires BIGINT NOT NULL, tries INTEGER DEFAULT 0, used INTEGER DEFAULT 0, created BIGINT NOT NULL);
   CREATE TABLE IF NOT EXISTS throttle(key TEXT PRIMARY KEY, n INTEGER NOT NULL, until BIGINT NOT NULL);
+  CREATE TABLE IF NOT EXISTS submissions(
+    id SERIAL PRIMARY KEY, code TEXT, user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    name TEXT NOT NULL, email TEXT NOT NULL, mobile TEXT DEFAULT '', designation TEXT DEFAULT '',
+    institution TEXT DEFAULT '', coauthors TEXT DEFAULT '', subject TEXT DEFAULT '', language TEXT DEFAULT '',
+    title TEXT NOT NULL, paper_type TEXT DEFAULT '', abstract TEXT DEFAULT '',
+    file_upload TEXT, file_name TEXT, file_size INTEGER DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'uploading', note TEXT DEFAULT '',
+    created_at TEXT DEFAULT ${NOW}, updated_at TEXT DEFAULT ${NOW});
+  CREATE TABLE IF NOT EXISTS sub_parts(
+    sub_id INTEGER NOT NULL REFERENCES submissions(id) ON DELETE CASCADE, upload TEXT NOT NULL,
+    part INTEGER NOT NULL, data BYTEA NOT NULL, created BIGINT NOT NULL,
+    PRIMARY KEY(sub_id, upload, part));
   `);
 
   /* key that signs login cookies: SESSION_SECRET, or one made once and kept in the database */
@@ -180,13 +195,32 @@ function needUnlocked(req, res, next) {
   });
 }
 
-/* ---------- OTP by SMS to the authorized mobile ---------- */
+/* ---------- email (optional): Gmail or any SMTP server ---------- */
+const mailReady = () => !!(process.env.SMTP_USER && process.env.SMTP_PASS);
+let mailer = null;
+async function sendMail(to, subject, text) {
+  if (!mailReady() || !to) return false;
+  if (!mailer) mailer = require("nodemailer").createTransport({
+    host: process.env.SMTP_HOST || "smtp.gmail.com", port: Number(process.env.SMTP_PORT || 465),
+    secure: Number(process.env.SMTP_PORT || 465) === 465,
+    auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS },
+  });
+  await mailer.sendMail({ from: `"DISSRJ" <${process.env.SMTP_USER}>`, to, subject, text });
+  return true;
+}
+const emailHint = e => e.replace(/^(.{2})[^@]*(@.*)$/, "$1***$2");
+
+/* ---------- OTP by SMS to the authorized mobile (and email, if set up) ---------- */
 const phoneHint = () => "******" + OWNER_PHONE.slice(-4);
+const smsReady = () => ["fast2sms", "msg91"].includes((process.env.SMS_PROVIDER || "").toLowerCase()) && !!process.env.SMS_API_KEY;
 const otpHash = code => crypto.createHmac("sha256", SECRET).update(String(code)).digest("hex");
 async function sendSms(code) {
   const provider = (process.env.SMS_PROVIDER || "console").toLowerCase(), key = process.env.SMS_API_KEY || "";
   if (provider === "fast2sms") {
-    const url = `https://www.fast2sms.com/dev/bulkV2?route=otp&variables_values=${code}&flash=0&numbers=${OWNER_PHONE}`;
+    /* SMS_ROUTE=otp (default, needs Fast2SMS website verification) or q (Quick SMS, works without it) */
+    const url = (process.env.SMS_ROUTE || "otp").toLowerCase() === "q"
+      ? `https://www.fast2sms.com/dev/bulkV2?route=q&message=${encodeURIComponent(`${code} is your DISSRJ editor OTP. It is valid for 5 minutes. Do not share it.`)}&flash=0&numbers=${OWNER_PHONE}`
+      : `https://www.fast2sms.com/dev/bulkV2?route=otp&variables_values=${code}&flash=0&numbers=${OWNER_PHONE}`;
     const r = await fetch(url, { headers: { authorization: key } });
     const d = await r.json().catch(() => ({}));
     if (!r.ok || d.return === false) throw new Error(JSON.stringify(d.message || d));
@@ -202,18 +236,29 @@ async function sendSms(code) {
   // no SMS service set up yet: the code is printed in the server log instead
   console.log(`  [OTP] ${code} for ${phoneHint()}  (SMS_PROVIDER not set, so no SMS was sent)`);
 }
-async function issueOtp(purpose) {
+async function issueOtp(purpose, detail) {
   const now = Date.now();
+  const local = !process.env.VERCEL && process.env.NODE_ENV !== "production";
+  if (!smsReady() && !mailReady() && !local) return { status: 503, error:
+    "OTP cannot be sent: no SMS or email service is set up yet. In Vercel → Settings → Environment Variables add SMS_PROVIDER and SMS_API_KEY (Fast2SMS or MSG91), or SMTP_USER and SMTP_PASS (a Gmail address and its app password), then redeploy." };
   const s = await db.get("SELECT MAX(created) AS last, COUNT(*)::int AS n FROM otps WHERE created > ?", now - 3600e3);
   if (s.last && now - Number(s.last) < 60e3) return { status: 429, error: "Please wait one minute before asking for another OTP." };
   if (s.n >= 6) return { status: 429, error: "Too many OTPs this hour. Please try again later." };
   const code = String(crypto.randomInt(100000, 1000000));
-  try { await sendSms(code); }
-  catch (e) { console.error("  ✖ OTP SMS failed:", e.message); return { status: 502, error: "Could not send the OTP SMS. Check the SMS settings (SMS_PROVIDER, SMS_API_KEY)." }; }
+  const to = [], fails = [];
+  if (smsReady() || (!mailReady() && local)) {
+    try { await sendSms(code); to.push(phoneHint()); }
+    catch (e) { console.error("  ✖ OTP SMS failed:", e.message); fails.push("SMS: " + e.message.slice(0, 200)); }
+  }
+  if (mailReady() && OWNER_EMAIL) {
+    try { await sendMail(OWNER_EMAIL, `${code} is your DISSRJ editor OTP`, `Your DISSRJ editor OTP is ${code}.\nIt is valid for 5 minutes. Do not share it with anyone.\n\nIf you did not ask for it, someone tried to change the editor login; you can ignore this email.`); to.push(emailHint(OWNER_EMAIL)); }
+    catch (e) { console.error("  ✖ OTP email failed:", e.message); fails.push("Email: " + e.message.slice(0, 200)); }
+  }
+  if (!to.length) return { status: 502, error: "Could not send the OTP." + (detail ? " " + fails.join(" | ") : " Please check the SMS / email settings.") };
   await db.run("UPDATE otps SET used=1 WHERE purpose=? AND used=0", purpose);
   await db.run("INSERT INTO otps(purpose,code_hash,expires,created) VALUES(?,?,?,?)", purpose, otpHash(code), now + 5 * 60e3, now);
   await db.run("DELETE FROM otps WHERE created < ?", now - 7 * 864e5);
-  return { sent: true, to: phoneHint() };
+  return { sent: true, to: to.join(" and ") };
 }
 async function useOtp(purpose, code) {
   const o = await db.get("SELECT * FROM otps WHERE purpose=? AND used=0 ORDER BY id DESC LIMIT 1", purpose);
@@ -387,9 +432,9 @@ app.post("/api/admin/login", h(async (req, res) => {
 app.post("/api/admin/logout", (req, res) => { clearCookie(res, "dissrj_admin"); res.json({ ok: true }); });
 app.get("/api/admin/me", needAdmin, (req, res) => {
   const { id, username, name, role } = req.admin;
-  res.json({ admin: { id, username, name, role }, phoneHint: phoneHint(), unlockedUntil: role === "owner" ? unlockLeft(req.admin) : 0 });
+  res.json({ admin: { id, username, name, role }, phoneHint: [smsReady() || !mailReady() ? phoneHint() : "", mailReady() && OWNER_EMAIL ? emailHint(OWNER_EMAIL) : ""].filter(Boolean).join(" / "), unlockedUntil: role === "owner" ? unlockLeft(req.admin) : 0 });
 });
-app.get("/api/admin/phone-hint", (req, res) => res.json({ phoneHint: phoneHint() }));
+app.get("/api/admin/phone-hint", (req, res) => res.json({ phoneHint: [smsReady() || !mailReady() ? phoneHint() : "", mailReady() && OWNER_EMAIL ? emailHint(OWNER_EMAIL) : ""].filter(Boolean).join(" / ") }));
 app.post("/api/admin/password", needAdmin, h(async (req, res) => {
   if (req.admin.role === "owner") return res.status(403).json({ error: "The chief editor changes login details in “Members & Login”, with an OTP." });
   const row = await db.get("SELECT password_hash FROM admins WHERE id=?", req.admin.id);
@@ -401,7 +446,7 @@ app.post("/api/admin/password", needAdmin, h(async (req, res) => {
 
 /* ===== OTP-protected: chief editor's login, editor members, forgotten password ===== */
 app.post("/api/admin/otp", needOwner, h(async (req, res) => {
-  const { status = 200, ...r } = await issueOtp("secure"); res.status(status).json(r);
+  const { status = 200, ...r } = await issueOtp("secure", true); res.status(status).json(r);
 }));
 app.post("/api/admin/otp/verify", needOwner, h(async (req, res) => {
   const err = await useOtp("secure", req.body.otp);
@@ -491,7 +536,8 @@ app.put("/api/admin/settings", needAdmin, h(async (req, res) => {
 
 app.get("/api/admin/stats", needAdmin, h(async (req, res) => {
   res.json(await db.get(`SELECT (SELECT COUNT(*)::int FROM papers) AS papers, (SELECT COUNT(*)::int FROM users) AS users,
-    (SELECT COUNT(*)::int FROM downloads) AS downloads, (SELECT COALESCE(SUM(views),0)::int FROM papers) AS views`));
+    (SELECT COUNT(*)::int FROM downloads) AS downloads, (SELECT COALESCE(SUM(views),0)::int FROM papers) AS views,
+    (SELECT COUNT(*)::int FROM submissions WHERE status='received') AS new_submissions`));
 }));
 
 /* ===== papers (details as JSON; the PDF is sent separately in parts) ===== */
@@ -553,6 +599,101 @@ app.delete("/api/admin/papers/:id", needAdmin, h(async (req, res) => {
   const { count } = await db.run("DELETE FROM papers WHERE id=?", toId(req.params.id));
   if (!count) return res.status(404).json({ error: "Paper not found." });
   res.json({ ok: true });
+}));
+
+/* ===== paper submissions: authors log in, fill the form and upload their paper ===== */
+const SUB_STATUS = ["received", "under_review", "revision", "accepted", "rejected", "published"];
+const SUB_FIELDS = { name: 120, email: 200, mobile: 30, designation: 120, institution: 300, coauthors: 300, subject: 120,
+  language: 40, title: 400, paper_type: 80, abstract: 5000 };
+const fileKind = (name, head) => {
+  if (/\.pdf$/i.test(name) && head.subarray(0, 5).toString() === "%PDF-") return "pdf";
+  if (/\.docx$/i.test(name) && head[0] === 0x50 && head[1] === 0x4b) return "docx";
+  if (/\.doc$/i.test(name) && head.subarray(0, 4).equals(Buffer.from([0xd0, 0xcf, 0x11, 0xe0]))) return "doc";
+  return null;
+};
+async function needUser(req, res) {
+  const u = await currentUser(req);
+  if (!u) res.status(401).json({ error: "Please log in to submit a paper.", login: "/#login?next=submit" });
+  return u;
+}
+app.post("/api/submissions", express.json({ limit: "200kb" }), h(async (req, res) => {
+  const u = await needUser(req, res); if (!u) return;
+  const v = {}; for (const [k, max] of Object.entries(SUB_FIELDS)) v[k] = clean(req.body[k], max);
+  v.email = (v.email || u.email).toLowerCase(); v.name = v.name || u.name;
+  if (!v.name || !emailOk(v.email) || !v.title || !v.mobile || !v.institution || !v.subject)
+    return res.status(400).json({ error: "Please fill in all required (*) fields." });
+  const { n } = await db.get(`SELECT COUNT(*)::int AS n FROM submissions WHERE user_id=? AND created_at > to_char(now() AT TIME ZONE 'UTC' - interval '1 day','YYYY-MM-DD HH24:MI:SS')`, u.id);
+  if (n >= 10) return res.status(429).json({ error: "You have submitted many papers today. Please try again tomorrow or contact the editor." });
+  const cols = Object.keys(v);
+  const { row } = await db.run(`INSERT INTO submissions(user_id,${cols.join(",")}) VALUES(?,${cols.map(() => "?").join(",")}) RETURNING id`, u.id, ...cols.map(c => v[c]));
+  const code = `DISSRJ-${new Date().getFullYear()}-${String(row.id).padStart(4, "0")}`;
+  await db.run("UPDATE submissions SET code=? WHERE id=?", code, row.id);
+  res.json({ id: row.id, code });
+}));
+app.put("/api/submissions/:id/file", express.raw({ type: "application/octet-stream", limit: CHUNK + 1024 }), h(async (req, res) => {
+  const u = await needUser(req, res); if (!u) return;
+  const id = toId(req.params.id), upload = String(req.query.upload || ""), part = Number(req.query.part), total = Number(req.query.total);
+  const sub = id && await db.get("SELECT * FROM submissions WHERE id=? AND user_id=?", id, u.id);
+  if (!sub) return res.status(404).json({ error: "Submission not found." });
+  if (sub.status !== "uploading") return res.status(400).json({ error: "This paper was already submitted." });
+  if (!/^[a-f0-9]{16,64}$/.test(upload) || !Number.isInteger(part) || !Number.isInteger(total) || part < 0 || part >= total)
+    return res.status(400).json({ error: "Bad upload request." });
+  if (total > Math.ceil(SUB_MAX_MB * 1024 * 1024 / CHUNK)) return res.status(400).json({ error: `File must be smaller than ${SUB_MAX_MB} MB.` });
+  const data = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0), name = clean(req.query.name, 200);
+  if (!data.length) return res.status(400).json({ error: "Empty file part." });
+  if (part === 0 && !fileKind(name, data)) return res.status(400).json({ error: "Please upload a Word (.doc/.docx) or PDF file." });
+  await db.run(`INSERT INTO sub_parts(sub_id,upload,part,data,created) VALUES(?,?,?,?,?)
+    ON CONFLICT(sub_id,upload,part) DO UPDATE SET data=excluded.data`, id, upload, part, data, Date.now());
+  if (part < total - 1) return res.json({ ok: true, part });
+  const s2 = await db.get("SELECT COUNT(*)::int AS n, COALESCE(SUM(length(data)),0)::int AS size FROM sub_parts WHERE sub_id=? AND upload=?", id, upload);
+  if (s2.n !== total) return res.status(400).json({ error: "Some parts of the file did not arrive. Please submit again." });
+  if (s2.size > SUB_MAX_MB * 1024 * 1024) { await db.run("DELETE FROM sub_parts WHERE sub_id=?", id); return res.status(400).json({ error: `File must be smaller than ${SUB_MAX_MB} MB.` }); }
+  await db.run(`UPDATE submissions SET file_upload=?, file_name=?, file_size=?, status='received', updated_at=${NOW} WHERE id=?`, upload, name, s2.size, id);
+  await db.run("DELETE FROM sub_parts WHERE sub_id=? AND upload<>?", id, upload);
+  /* emails, if email is set up (never blocks the submission) */
+  const site = (await readSettings()).config || {};
+  const editorMail = OWNER_EMAIL || site.email || "";
+  sendMail(editorMail, `New paper submission ${sub.code}: ${sub.title.slice(0, 80)}`,
+    `New paper submitted on the DISSRJ website.\n\nPaper ID: ${sub.code}\nTitle: ${sub.title}\nAuthor: ${sub.name}\nEmail: ${sub.email}\nMobile: ${sub.mobile}\nInstitution: ${sub.institution}\nSubject: ${sub.subject}\n\nOpen the Editor Panel → Submissions to download the paper and set its status.`).catch(e => console.error("  ✖ submission email:", e.message));
+  sendMail(sub.email, `We received your paper – ${sub.code}`,
+    `Dear ${sub.name},\n\nThank you for submitting your paper to DISSRJ – Deepak: An International Social Science Research Journal.\n\nPaper ID: ${sub.code}\nTitle: ${sub.title}\n\nYou can follow its status any time: log in on the website and open "Check Paper Status".\n\nEditor, DISSRJ`).catch(e => console.error("  ✖ author email:", e.message));
+  res.json({ ok: true, done: true, code: sub.code });
+}));
+app.get("/api/submissions/mine", h(async (req, res) => {
+  const u = await needUser(req, res); if (!u) return;
+  res.json({ submissions: await db.all(`SELECT id,code,title,status,note,file_name,created_at,updated_at FROM submissions
+    WHERE user_id=? ORDER BY id DESC`, u.id) });
+}));
+/* editors */
+app.get("/api/admin/submissions", needAdmin, h(async (req, res) => {
+  res.json({ submissions: await db.all(`SELECT id,code,name,email,mobile,designation,institution,coauthors,subject,language,title,
+    paper_type,abstract,file_name,file_size,status,note,created_at,updated_at FROM submissions ORDER BY id DESC LIMIT 500`) });
+}));
+app.patch("/api/admin/submissions/:id", needAdmin, h(async (req, res) => {
+  const id = toId(req.params.id), st = String(req.body.status || "");
+  if (st && !SUB_STATUS.includes(st)) return res.status(400).json({ error: "Unknown status." });
+  const sub = id && await db.get("SELECT * FROM submissions WHERE id=?", id);
+  if (!sub) return res.status(404).json({ error: "Submission not found." });
+  await db.run(`UPDATE submissions SET status=?, note=?, updated_at=${NOW} WHERE id=?`, st || sub.status, clean(req.body.note, 2000), id);
+  if (st && st !== sub.status) sendMail(sub.email, `Status of your paper ${sub.code}: ${st.replace("_", " ")}`,
+    `Dear ${sub.name},\n\nThe status of your paper "${sub.title}" (${sub.code}) is now: ${st.replace("_", " ").toUpperCase()}.${req.body.note ? "\n\nNote from the editor: " + clean(req.body.note, 2000) : ""}\n\nEditor, DISSRJ`).catch(e => console.error("  ✖ status email:", e.message));
+  res.json({ ok: true });
+}));
+app.delete("/api/admin/submissions/:id", needAdmin, h(async (req, res) => {
+  await db.run("DELETE FROM submissions WHERE id=?", toId(req.params.id)); res.json({ ok: true });
+}));
+app.get("/api/admin/submissions/:id/file", needAdmin, h(async (req, res) => {
+  const sub = await db.get("SELECT id,code,file_upload,file_name,file_size FROM submissions WHERE id=?", toId(req.params.id));
+  if (!sub || !sub.file_upload) return res.status(404).json({ error: "No file for this submission." });
+  const { n } = await db.get("SELECT COUNT(*)::int AS n FROM sub_parts WHERE sub_id=? AND upload=?", sub.id, sub.file_upload);
+  const ext = (sub.file_name.match(/\.(pdf|docx?)$/i) || [".pdf"])[0].toLowerCase();
+  res.set("Cache-Control", "private, no-store").json({ name: `${sub.code}${ext}`, size: sub.file_size, parts: n });
+}));
+app.get("/api/admin/submissions/:id/file/:part", needAdmin, h(async (req, res) => {
+  const sub = await db.get("SELECT id,file_upload FROM submissions WHERE id=?", toId(req.params.id));
+  const row = sub && await db.get("SELECT data FROM sub_parts WHERE sub_id=? AND upload=? AND part=?", sub.id, sub.file_upload, Number(req.params.part) | 0);
+  if (!row) return res.status(404).json({ error: "Part not found." });
+  res.set({ "Content-Type": "application/octet-stream", "Cache-Control": "private, no-store" }).send(Buffer.from(row.data));
 }));
 
 /* readers */
