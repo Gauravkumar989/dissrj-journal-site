@@ -8,10 +8,21 @@
    ========================================================= */
 const path = require("path");
 
+/* the database address: DATABASE_URL, POSTGRES_URL, or any *_URL that holds a postgres:// address
+   (Vercel may add a prefix such as STORAGE_DATABASE_URL when the database is connected) */
+function databaseUrl() {
+  const e = process.env;
+  if (e.DATABASE_URL || e.POSTGRES_URL) return e.DATABASE_URL || e.POSTGRES_URL;
+  const names = Object.keys(e).filter(k => /URL$/.test(k) && /^postgres(ql)?:\/\//.test(e[k] || ""));
+  const pick = names.find(k => /DATABASE_URL$/.test(k) && !/UNPOOLED|NON_POOLING/.test(k))
+    || names.find(k => !/UNPOOLED|NON_POOLING/.test(k)) || names[0];
+  return pick ? e[pick] : "";
+}
+
 const toPg = sql => { let i = 0; return sql.replace(/\?/g, () => "$" + ++i); };
 
 async function connect(dataDir) {
-  const url = process.env.DATABASE_URL || process.env.POSTGRES_URL || "";
+  const url = databaseUrl();
   let query, exec, kind;
   if (url) {
     const { Pool } = require("pg");
@@ -22,7 +33,7 @@ async function connect(dataDir) {
     exec = sql => pool.query(sql);
     kind = "postgres";
   } else {
-    if (process.env.VERCEL) throw new Error("No database is connected. In Vercel open Storage → Create Database → Neon (Postgres), connect it to this project, then redeploy.");
+    if (process.env.VERCEL) throw new Error("No database is connected. In Vercel open your project → Storage → Create Database → Neon (Postgres) → Connect to this project (tick Production, Preview and Development), then Deployments → ⋯ → Redeploy.");
     const { PGlite } = await import("@electric-sql/pglite");
     const pg = new PGlite(path.join(dataDir, "pgdata"));
     await pg.waitReady;
@@ -40,4 +51,4 @@ async function connect(dataDir) {
   return db;
 }
 
-module.exports = { connect };
+module.exports = { connect, databaseUrl };

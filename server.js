@@ -11,7 +11,7 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const express = require("express");
-const { connect } = require("./db");
+const { connect, databaseUrl } = require("./db");
 
 /* ---------- settings (.env) ---------- */
 loadEnv(path.join(__dirname, ".env"));
@@ -30,8 +30,8 @@ let db, SECRET;
 
 /* ---------- database set-up (runs once per start) ---------- */
 async function init() {
-  if (!process.env.DATABASE_URL && !process.env.POSTGRES_URL) fs.mkdirSync(DATA_DIR, { recursive: true });
-  db = await connect(DATA_DIR);
+  if (!databaseUrl() && !process.env.VERCEL) fs.mkdirSync(DATA_DIR, { recursive: true });
+  if (!db) db = await connect(DATA_DIR);   // keep one connection pool; retries reuse it
   await db.exec(`
   CREATE TABLE IF NOT EXISTS admins(
     id SERIAL PRIMARY KEY, username TEXT NOT NULL, password_hash TEXT NOT NULL,
@@ -86,8 +86,15 @@ async function init() {
     AND NOT EXISTS(SELECT 1 FROM admins WHERE role='owner')`);
   return db;
 }
-/* start once; if two copies start together on a fresh database, the second try succeeds */
-const ready = init().catch(() => new Promise(r => setTimeout(r, 1500)).then(init));
+/* start once; if it fails (database asleep, settings missing), the next request tries again */
+let starting = null;
+function ensureReady() {
+  if (!starting) starting = init().catch(() => new Promise(r => setTimeout(r, 1500)).then(init))
+    .catch(e => { starting = null; throw e; });
+  return starting;
+}
+const ready = ensureReady();
+ready.catch(() => {});
 
 /* ---------- helpers ---------- */
 function loadEnv(file) {
@@ -246,7 +253,7 @@ app.disable("x-powered-by");
 app.set("trust proxy", true);
 app.use((req, res, next) => { res.set("X-Content-Type-Options", "nosniff"); next(); });
 /* wait for the database before answering */
-app.use((req, res, next) => ready.then(() => next(), e => {
+app.use((req, res, next) => ensureReady().then(() => next(), e => {
   console.error("  ✖", e.message);
   if (req.path.startsWith("/api/")) return res.status(503).json({ error: "The website is not set up yet: " + e.message });
   next();
@@ -591,7 +598,7 @@ app.use(express.static(PUBLIC, { index: "index.html", maxAge: "1h" }));
 app.get("*", (req, res) => res.sendFile(path.join(PUBLIC, "index.html"))); // /about, /contact … handled by the page router
 
 if (require.main === module) {
-  ready.then(() => app.listen(PORT, () => console.log(`  ✔ DISSRJ website running at http://localhost:${PORT}  (editor login: http://localhost:${PORT}/#editor)  [database: ${db.kind}]`)),
+  ensureReady().then(() => app.listen(PORT, () => console.log(`  ✔ DISSRJ website running at http://localhost:${PORT}  (editor login: http://localhost:${PORT}/#editor)  [database: ${db.kind}]`)),
     e => { console.error("\n  ✖ " + e.message + "\n"); process.exit(1); });
 }
 module.exports = { app, ready, getDb: () => db, hashPassword, CHUNK };

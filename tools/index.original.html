@@ -214,35 +214,6 @@ footer ul{list-style:none;padding:0} footer li{margin-bottom:.4rem}
 .to-top.show{opacity:1;pointer-events:auto}
 .to-top svg{width:18px;fill:#fff}
 
-/* chatbot */
-.chat-fab{position:fixed;right:20px;bottom:20px;width:60px;height:60px;border-radius:50%;background:linear-gradient(135deg,var(--magenta),var(--sky));border:none;box-shadow:0 10px 28px rgba(216,27,122,.45);z-index:1100;display:grid;place-items:center;transition:transform .2s}
-.chat-fab:hover{transform:scale(1.07)}
-.chat-fab svg{width:28px;fill:#fff}
-.chat-fab .dot{position:absolute;top:3px;right:3px;width:14px;height:14px;background:#22c55e;border:2px solid #fff;border-radius:50%}
-.chat-hint{position:fixed;right:92px;bottom:34px;background:#fff;color:var(--navy);padding:.5rem .9rem;border-radius:10px;box-shadow:0 8px 22px rgba(0,0,0,.12);font-size:.84rem;font-weight:600;z-index:1100;animation:bob 3s infinite}
-@keyframes bob{50%{transform:translateY(-4px)}}
-.chat-box{position:fixed;right:20px;bottom:92px;width:370px;max-width:calc(100vw - 28px);height:540px;max-height:calc(100vh - 120px);background:#fff;border-radius:18px;box-shadow:0 25px 60px rgba(15,26,82,.3);z-index:1100;display:flex;flex-direction:column;overflow:hidden;transform:translateY(16px) scale(.97);opacity:0;pointer-events:none;transition:all .22s}
-.chat-box.open{transform:none;opacity:1;pointer-events:auto}
-.chat-head{background:linear-gradient(115deg,var(--navy),var(--sky));color:#fff;padding:.9rem 1rem;display:flex;align-items:center;gap:.7rem}
-.chat-head .av{width:40px;height:40px;border-radius:50%;background:var(--gold);color:var(--navy);display:grid;place-items:center;font-weight:900}
-.chat-head b{display:block;font-size:.95rem} .chat-head small{color:#bdf5cf;font-size:.74rem}
-.chat-head button{margin-left:auto;background:none;border:none;color:#fff;font-size:1.5rem;line-height:1}
-.chat-body{flex:1;overflow-y:auto;padding:1rem;background:var(--bg);display:flex;flex-direction:column;gap:.55rem}
-.msg{max-width:87%;padding:.6rem .85rem;border-radius:14px;font-size:.88rem;line-height:1.5;animation:fade .25s}
-.msg.bot{background:#fff;border-bottom-left-radius:4px;box-shadow:0 2px 8px rgba(0,0,0,.05);align-self:flex-start}
-.msg.user{background:var(--navy);color:#fff;border-bottom-right-radius:4px;align-self:flex-end}
-.chips{display:flex;flex-wrap:wrap;gap:.35rem}
-.chip{background:#fff;border:1px solid #b9d9f3;color:var(--navy);border-radius:50px;padding:.28rem .75rem;font-size:.79rem;font-weight:500;cursor:pointer}
-.chip:hover{background:var(--sky);color:#fff;border-color:var(--sky)}
-.typing{display:flex;gap:4px;padding:.75rem .9rem}
-.typing span{width:7px;height:7px;border-radius:50%;background:#aab4cc;animation:blink 1.2s infinite}
-.typing span:nth-child(2){animation-delay:.2s}.typing span:nth-child(3){animation-delay:.4s}
-@keyframes blink{50%{opacity:.3;transform:translateY(-3px)}}
-.chat-foot{display:flex;gap:.5rem;padding:.7rem;border-top:1px solid var(--line);background:#fff}
-.chat-foot input{flex:1;border:1px solid #d7deec;border-radius:50px;padding:.55rem 1rem;font-size:.9rem;outline:none}
-.chat-foot input:focus{border-color:var(--sky)}
-.chat-foot button{width:42px;height:42px;border-radius:50%;border:none;background:var(--navy);display:grid;place-items:center}
-.chat-foot button svg{width:18px;fill:#fff}
 .toast-x{position:fixed;left:50%;top:20px;transform:translateX(-50%) translateY(-140px);background:var(--deep);color:#fff;padding:.85rem 1.3rem;border-radius:10px;z-index:2000;transition:.35s;box-shadow:0 10px 30px rgba(0,0,0,.25);max-width:92vw;font-size:.9rem}
 .toast-x.show{transform:translateX(-50%) translateY(0)}
 @media(max-width:575px){.chat-hint{display:none}.panel{padding:1.3rem}.banner .inner{padding:1.5rem}}
@@ -704,13 +675,6 @@ footer ul{list-style:none;padding:0} footer li{margin-bottom:.4rem}
 <a class="wa-fab" data-wa target="_blank" rel="noopener" aria-label="Chat on WhatsApp"><svg><use href="#i-wa"/></svg><span data-i18n="chatWa">Chat on WhatsApp</span></a>
 <button class="to-top" id="toTop" aria-label="Back to top"><svg><use href="#i-up"/></svg></button>
 
-<div class="chat-hint" id="chatHint" data-i18n="hint">Ask me about publishing 👋</div>
-<button class="chat-fab" id="chatFab" aria-label="Open chat"><svg><use href="#i-chat"/></svg><span class="dot"></span></button>
-<div class="chat-box" id="chatBox" role="dialog" aria-label="DISSRJ assistant">
-  <div class="chat-head"><div class="av">D</div><div><b>DISSRJ Assistant</b><small>● Online</small></div><button id="chatClose" aria-label="Close">×</button></div>
-  <div class="chat-body" id="chatBody"></div>
-  <form class="chat-foot" id="chatForm"><input id="chatIn" placeholder="Type your question… / प्रश्न लिखें…" autocomplete="off"><button type="submit" aria-label="Send"><svg><use href="#i-send"/></svg></button></form>
-</div>
 <div class="toast-x" id="toast"></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/bootstrap/5.3.2/js/bootstrap.bundle.min.js"></script>
@@ -944,45 +908,6 @@ $("#statusForm").addEventListener("submit",e=>{
 /* ---------- scroll ---------- */
 addEventListener("scroll",()=>$("#toTop").classList.toggle("show",scrollY>500),{passive:true});
 $("#toTop").onclick=()=>scrollTo({top:0,behavior:"smooth"});
-
-/* ---------- Chatbot ---------- */
-const box=$("#chatBox"),body=$("#chatBody"),inp=$("#chatIn"),hint=$("#chatHint");
-let started=false;
-function toggleChat(open){
-  box.classList.toggle("open",open); hint.style.display="none";
-  if(open&&!started){started=true;bot(LANG==="hi"?"नमस्ते! 🙏 मैं <b>DISSRJ</b> सहायक हूँ। प्रकाशन से जुड़ा कोई भी प्रश्न पूछें।":"Namaste! 🙏 I'm the <b>DISSRJ</b> assistant. Ask me anything about publishing with us.",MAIN);}
-  if(open) setTimeout(()=>inp.focus(),250);
-}
-$("#chatFab").onclick=()=>toggleChat(!box.classList.contains("open"));
-$("#chatClose").onclick=()=>toggleChat(false);
-setTimeout(()=>hint.style.display="none",12000);
-const C=CONFIG;
-const MAIN=["How to submit?","Publication fee","ISSN & Impact factor","Review time","Paper format","Certificate","Talk on WhatsApp","Current issue"];
-const link=(r,txt)=>`<a href="#${r}">${txt}</a>`;
-const KB=[
-  {k:["submit","submission","send paper","publish","bhej","भेज","प्रकाशित","upload","manuscript"],a:()=>`📨 Send your paper (Word file) to <b>${esc(C.email)}</b> or on WhatsApp <b>${esc(C.phone)}</b>.<br>Or use the ${link("submit","submission form")}. Please read the ${link("guidelines","author guidelines")} first.`,c:["Paper format","Publication fee"]},
-  {k:["fee","charge","cost","price","payment","pay","amount","shulk","शुल्क","फीस"],a:()=>`💰 Fee is payable <b>only after acceptance</b>.<br>Indian authors: <b>${esc(C.feeIndia)}</b><br>Foreign authors: <b>${esc(C.feeForeign)}</b><br>See ${link("charges","Publication Charges")} or ask on <a href="${WA("Please share the publication fee details.")}" target="_blank" rel="noopener">WhatsApp</a>.`,c:["How to submit?","Certificate"]},
-  {k:["issn","impact","factor","ugc","index","indexed","listed","care"],a:()=>`📘 ISSN: <b>${esc(C.issn)}</b><br>Index Impact Factor: <b>${esc(C.impact)}</b><br>UGC Listed Journal till 2 May 2018 — Sr. No. <b>${esc(C.ugc)}</b>.<br>See ${link("indexing","Indexing & Recognition")}.`,c:["Current issue"]},
-  {k:["review","time","how long","decision","days","weeks","kitne din","समय"],a:()=>`⏱️ Every paper is screened, checked for plagiarism and peer reviewed. The decision is usually given within <b>2–3 weeks</b>, and accepted papers appear in the next quarterly issue.`,c:["Publication fee"]},
-  {k:["format","font","word","length","template","structure","guideline","abstract","reference","apa","प्रारूप"],a:()=>`📄 MS Word, A4, 1" margins · Times New Roman 12 pt (Hindi: Mangal / Kruti Dev 14 pt) · 1.5 spacing · 3,000–8,000 words · Abstract 150–250 words + keywords · APA references.<br>Full details: ${link("guidelines","Author Guidelines")}.`,c:["Plagiarism limit","How to submit?"]},
-  {k:["plagiarism","similarity","original","copy"],a:()=>`🔍 Similarity must be <b>below 10%</b> (excluding references).`,c:["Paper format"]},
-  {k:["certificate","प्रमाण"],a:()=>`🏅 Every author of a published paper gets an <b>e-certificate of publication</b>.`,c:["Publication fee"]},
-  {k:["whatsapp","talk on whatsapp","human","call","number","phone","mobile","contact","email","address","संपर्क"],a:()=>`📞 / WhatsApp: <b>${esc(C.phone)}</b><br>📧 <b>${esc(C.email)}</b><br><a href="${WA()}" target="_blank" rel="noopener"><b>👉 Chat on WhatsApp now</b></a>`,c:["How to submit?"]},
-  {k:["issue","current","latest","volume","archive","अंक","cover"],a:()=>`📚 Current issue: <b>${esc(C.volume)}, ${esc(C.currentIssue)}</b>.<br>${link("current-issue","View current issue")} · ${link("archives","Archives")} · ${link("covers","Cover pages")}`,c:["How to submit?"]},
-  {k:["editor","board","chief","bhardwaj","संपादक"],a:()=>`👤 Chief Editor: <b>${esc(C.chiefEditor)}</b>${C.editor?`<br>👤 Editor: <b>${esc(C.editor)}</b>`:""}<br>See the ${link("editorial-board","Editorial Board")}. Reviewers can send their CV to ${esc(C.email)}.`,c:["Talk on WhatsApp"]},
-  {k:["status","track","my paper","स्थिति"],a:()=>`🔎 Use ${link("paper-status","Check Paper Status")} or send your paper ID on <a href="${WA("Paper status enquiry – my paper ID / title is: ")}" target="_blank" rel="noopener">WhatsApp</a>.`,c:[]},
-  {k:["hindi","language","english","भाषा"],a:()=>`🗣️ Papers are accepted in <b>English and Hindi</b>. You can also switch this website to हिंदी from the top bar.`,c:["Paper format"]},
-  {k:["subject","discipline","area","scope","topic","law","education","commerce","विषय"],a:()=>`🧭 DISSRJ is <b>multi-disciplinary</b>: ${SUBJECTS.slice(0,12).join(", ")} and more.`,c:["How to submit?"]},
-  {k:["hi","hello","namaste","नमस्ते","hey"],a:()=>`Hello! 😊 How can I help you with your paper?`,c:MAIN.slice(0,4)},
-  {k:["thank","thanks","dhanyavad","धन्यवाद","ok"],a:()=>`You're welcome! 🙏 Best wishes for your research.`,c:["Talk on WhatsApp"]}
-];
-function scoreReply(q){q=q.toLowerCase();let best=null,bs=0;KB.forEach(e=>{let s=0;e.k.forEach(k=>{if(q.includes(k))s+=k.length;});if(s>bs){bs=s;best=e;}});return best;}
-function addMsg(html,who){const d=document.createElement("div");d.className="msg "+who;d.innerHTML=html;body.appendChild(d);body.scrollTop=body.scrollHeight;}
-function addChips(list){const w=document.createElement("div");w.className="chips";list.forEach(x=>{const c=document.createElement("button");c.type="button";c.className="chip";c.textContent=x;c.onclick=()=>{w.remove();ask(x);};w.appendChild(c);});body.appendChild(w);body.scrollTop=body.scrollHeight;}
-function bot(html,chips){const ty=document.createElement("div");ty.className="msg bot typing";ty.innerHTML="<span></span><span></span><span></span>";body.appendChild(ty);body.scrollTop=body.scrollHeight;setTimeout(()=>{ty.remove();addMsg(html,"bot");if(chips&&chips.length)addChips(chips);},500+Math.min(html.length*3,600));}
-function ask(q){if(!q.trim())return;addMsg(esc(q),"user");const r=scoreReply(q);if(r)bot(r.a(),r.c);else bot(`I'm not sure about that. 🤔 <a href="${WA(q)}" target="_blank" rel="noopener">Ask our team on WhatsApp</a> or choose a topic:`,MAIN);}
-$("#chatForm").addEventListener("submit",e=>{e.preventDefault();const v=inp.value;inp.value="";body.querySelectorAll(".chips").forEach(c=>c.remove());ask(v);});
-body.addEventListener("click",e=>{if(e.target.closest('a[href^="#"]')&&innerWidth<768)toggleChat(false);});
 
 /* ---------- start ---------- */
 let saved="en"; try{saved=localStorage.getItem("dissrj-lang")||"en"}catch(e){}

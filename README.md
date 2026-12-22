@@ -93,6 +93,10 @@ PDFs are sent in 3 MB parts, so files of any size up to `MAX_UPLOAD_MB` (default
    - put the PDFs in `seed/pdfs/`,
    - run `npm install` and then `npm run seed`.
 
+**If the site says "The website is not set up yet":**
+- *No database is connected* (or *EROFS: read-only file system*): the Neon database is not linked to this project. Open **Storage**, create or choose the Neon database, click **Connect Project**, tick **Production, Preview and Development**, then **Redeploy**. Settings only reach the site after a redeploy.
+- *No editor account yet*: add `ADMIN_ID` and `ADMIN_PASSWORD` in **Settings → Environment Variables**, then **Redeploy**.
+
 Good to know about Vercel:
 - The free **Hobby** plan is meant for non-commercial sites. If the journal earns money (for example publication fees), Vercel's terms ask for the **Pro** plan.
 - Neon's free plan stores 0.5 GB, enough for a few hundred papers of about 1 MB each. Upgrade in Neon when you need more.

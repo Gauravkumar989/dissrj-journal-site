@@ -398,11 +398,6 @@ rep('''function route(){
 rep('''addEventListener("hashchange",()=>show(norm(location.hash)||"home"));''',
     '''addEventListener("hashchange",()=>{ const h=parseLoc(location.hash); ROUTE_ARG=h.arg; ROUTE_QS=h.qs; show(h.r||"home"); });''')
 
-# chatbot: answer about downloads
-rep('''  {k:["hindi","language","english","भाषा"],''',
-    '''  {k:["download","pdf","full paper","full text","read paper","register","login","account","डाउनलोड"],a:()=>`📥 Abstracts are free for everyone. To <b>download the full paper (PDF)</b>, ${link("register","register free")} with your email or ${link("login","log in")}, then open any paper in ${link("papers","Papers")}.`,c:["Current issue"]},
-  {k:["hindi","language","english","भाषा"],''')
-
 # ---------------------------------------------------------------- the database-connected part of the page
 APP_JS = (ROOT / "tools/app.js").read_text(encoding="utf-8")
 rep('''/* ---------- start ---------- */''', APP_JS + '''\n/* ---------- start ---------- */''')
