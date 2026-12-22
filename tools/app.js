@@ -237,7 +237,7 @@ $("#admLoginForm").addEventListener("submit",async e=>{
 });
 $("#admLogout").onclick=async()=>{ try{await api("/api/admin/logout",{method:"POST"});}catch(e){} ME.admin=false; drawEdLink(); openAdmin(); };
 
-function loadAdmin(){ admStats(); admPapers(); admUsers(); admDownloads(); fillSiteForm(); admSubs(); }
+function loadAdmin(){ admStats(); admPapers(); admUsers(); admDownloads(); fillSiteForm(); admSubs(); drawAdmCovers(); }
 async function admStats(){
   try{ const s=await api("/api/admin/stats");
     $("#admStats").innerHTML=[["Papers",s.papers],["New submissions",s.new_submissions],["Registered readers",s.users],["Downloads",s.downloads],["Abstract views",s.views]]
@@ -539,6 +539,60 @@ $("#admSubs").addEventListener("click",async e=>{
   }catch(err){ toast(esc(err.message)); }
 });
 
+/* ---------- cover images uploaded in the Editor Panel ---------- */
+let COVERS=[];
+const covSrc = c => `/api/covers/${c.id}.img`;
+async function loadCovers(){
+  try{ COVERS=(await api("/api/covers")).covers; }catch(e){ COVERS=[]; }
+  $$(".dbc").forEach(el=>el.parentNode.removeChild(el));   // take earlier uploaded-cover tiles off the page before drawing again
+  const cur=COVERS.find(c=>c.is_current);
+  if(cur) $$("[data-front]").forEach(img=>{ img.src=covSrc(cur); img.dataset.zoom="dbcov-"+cur.id; });
+  const grid=$("#coverGrid"), arch=$("#archGrid");
+  COVERS.slice().reverse().forEach(c=>{
+    grid.insertAdjacentHTML("afterbegin",`<div class="col-md-6 dbc"><figure class="cov-fig" data-zoom="dbcov-${c.id}"><img id="dbcov-${c.id}" src="${covSrc(c)}" alt="DISSRJ cover ${esc(c.label)}" loading="lazy"><figcaption>${esc(c.label||"DISSRJ")} <span>${t("enlarge")}</span></figcaption></figure></div>`);
+    if(arch) arch.insertAdjacentHTML("afterbegin",`<div class="col-6 col-md-3 dbc"><div class="arch" data-zoom="dbcov-${c.id}"><img src="${covSrc(c)}" alt="${esc(c.label)} cover" loading="lazy"><div class="cap"><b>${esc(c.label||"DISSRJ")}</b></div></div></div>`);
+  });
+}
+function drawAdmCovers(){
+  $("#admCovers").innerHTML = COVERS.length ? COVERS.map(c=>`<div class="col-6 col-md-3"><div class="adm-stat p-2 text-start">
+    <img src="${covSrc(c)}" class="w-100 rounded mb-2" style="aspect-ratio:3/4;object-fit:cover" alt="">
+    ${c.is_current?'<span class="pill ok">Current</span>':`<button class="btn btn-sm btn-sky mb-1" data-covcur="${c.id}">Make current</button>`}
+    <input class="form-control form-control-sm my-1" data-covlabel="${c.id}" value="${esc(c.label||"")}" placeholder="Caption">
+    <button class="btn btn-sm btn-outline-secondary" data-covsave="${c.id}">Save caption</button> <button class="btn btn-sm btn-outline-danger" data-covdel="${c.id}">Delete</button>
+  </div></div>`).join("") : `<div class="col-12 text-muted small">No uploaded covers yet. The built-in covers are shown until you upload one.</div>`;
+}
+/* shrink big photos in the browser before upload (max 1600 px wide) */
+function shrinkImage(file){
+  return new Promise(ok=>{
+    const img=new Image(), url=URL.createObjectURL(file);
+    img.onload=()=>{ const sc=Math.min(1,1600/img.naturalWidth), c=document.createElement("canvas");
+      c.width=Math.round(img.naturalWidth*sc); c.height=Math.round(img.naturalHeight*sc);
+      c.getContext("2d").drawImage(img,0,0,c.width,c.height); URL.revokeObjectURL(url);
+      c.toBlob(b=>ok(b && (b.size<file.size || file.size>2.5*1024*1024) ? b : file),"image/jpeg",0.9); };
+    img.onerror=()=>{ URL.revokeObjectURL(url); ok(file); };
+    img.src=url;
+  });
+}
+$("#coverForm").addEventListener("submit",async e=>{
+  e.preventDefault(); const f=e.target, file=f.img.files[0], btn=$("#coverSave"); if(!file) return;
+  btn.disabled=true;
+  try{
+    const blob=await shrinkImage(file);
+    const r=await fetch(`/api/admin/covers?label=${encodeURIComponent(f.label.value.trim())}&current=${f.current.checked?1:0}`,{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/octet-stream"},body:blob});
+    const d=await r.json().catch(()=>({})); if(!r.ok) throw new Error(d.error||("Upload failed ("+r.status+")"));
+    f.reset(); f.current.checked=true; toast("Cover uploaded."); await loadCovers(); drawAdmCovers();
+  }catch(err){ toast(esc(err.message)); } finally{ btn.disabled=false; }
+});
+$("#admCovers").addEventListener("click",async e=>{
+  const b=e.target.closest("[data-covcur],[data-covsave],[data-covdel]"); if(!b) return;
+  try{
+    if(b.dataset.covcur){ await api(`/api/admin/covers/${b.dataset.covcur}/current`,{json:{}}); toast("Current cover changed."); }
+    if(b.dataset.covsave){ await api(`/api/admin/covers/${b.dataset.covsave}`,{method:"PATCH",json:{label:$(`[data-covlabel="${b.dataset.covsave}"]`).value}}); toast("Caption saved."); }
+    if(b.dataset.covdel){ if(!confirm("Delete this cover?")) return; await api(`/api/admin/covers/${b.dataset.covdel}`,{method:"DELETE"}); toast("Cover deleted."); }
+    await loadCovers(); drawAdmCovers();
+  }catch(err){ toast(esc(err.message)); }
+});
+
 /* ---------- called by the router on every page change ---------- */
 function onRoute(r){
   if(r==="paper") showPaper(ROUTE_ARG);
@@ -555,5 +609,5 @@ function onRoute(r){
   }
   if((r==="login"||r==="register") && ME.user && !ROUTE_QS.get("next")) location.hash="account";
 }
-loadSettings();
+loadSettings(); loadCovers();
 refreshMe().then(()=>{ ME_READY=true; loadCurrentIssue(); if(["paper","papers","account","login","register","submit","paper-status"].includes(curRoute)) onRoute(curRoute); });

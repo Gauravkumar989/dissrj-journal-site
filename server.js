@@ -77,6 +77,9 @@ async function init() {
     file_upload TEXT, file_name TEXT, file_size INTEGER DEFAULT 0,
     status TEXT NOT NULL DEFAULT 'uploading', note TEXT DEFAULT '',
     created_at TEXT DEFAULT ${NOW}, updated_at TEXT DEFAULT ${NOW});
+  CREATE TABLE IF NOT EXISTS covers(
+    id SERIAL PRIMARY KEY, label TEXT NOT NULL DEFAULT '', mime TEXT NOT NULL, data BYTEA NOT NULL,
+    size INTEGER NOT NULL, is_current INTEGER DEFAULT 0, created_at TEXT DEFAULT ${NOW});
   CREATE TABLE IF NOT EXISTS sub_parts(
     sub_id INTEGER NOT NULL REFERENCES submissions(id) ON DELETE CASCADE, upload TEXT NOT NULL,
     part INTEGER NOT NULL, data BYTEA NOT NULL, created BIGINT NOT NULL,
@@ -706,6 +709,40 @@ app.get("/api/admin/submissions/:id/file/:part", needAdmin, h(async (req, res) =
   const row = sub && await db.get("SELECT data FROM sub_parts WHERE sub_id=? AND upload=? AND part=?", sub.id, sub.file_upload, Number(req.params.part) | 0);
   if (!row) return res.status(404).json({ error: "Part not found." });
   res.set({ "Content-Type": "application/octet-stream", "Cache-Control": "private, no-store" }).send(Buffer.from(row.data));
+}));
+
+/* ===== cover images: editors upload, everyone sees ===== */
+const imageMime = b => b.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff])) ? "image/jpeg"
+  : b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) ? "image/png"
+  : b.subarray(0, 4).toString() === "RIFF" && b.subarray(8, 12).toString() === "WEBP" ? "image/webp" : null;
+app.get("/api/covers", h(async (req, res) => {
+  res.set("Cache-Control", "no-store").json({ covers: await db.all("SELECT id,label,is_current,created_at FROM covers ORDER BY is_current DESC, id DESC") });
+}));
+app.get("/api/covers/:id", h(async (req, res) => {
+  const c = await db.get("SELECT mime,data FROM covers WHERE id=?", toId(String(req.params.id).replace(/\.\w+$/, "")));
+  if (!c) return res.status(404).json({ error: "Cover not found." });
+  res.set({ "Content-Type": c.mime, "Cache-Control": "public, max-age=31536000, immutable" }).send(Buffer.from(c.data));
+}));
+app.post("/api/admin/covers", needAdmin, express.raw({ type: ["image/*", "application/octet-stream"], limit: CHUNK }), h(async (req, res) => {
+  const data = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0), mime = imageMime(data);
+  if (!mime) return res.status(400).json({ error: "Please choose a JPG, PNG or WebP image." });
+  const cur = req.query.current === "1";
+  if (cur) await db.run("UPDATE covers SET is_current=0");
+  const { row } = await db.run("INSERT INTO covers(label,mime,data,size,is_current) VALUES(?,?,?,?,?) RETURNING id",
+    clean(req.query.label, 200), mime, data, data.length, cur ? 1 : 0);
+  res.json({ ok: true, id: row.id });
+}));
+app.post("/api/admin/covers/:id/current", needAdmin, h(async (req, res) => {
+  const id = toId(req.params.id);
+  if (!(await db.get("SELECT 1 AS x FROM covers WHERE id=?", id))) return res.status(404).json({ error: "Cover not found." });
+  await db.run("UPDATE covers SET is_current=CASE WHEN id=? THEN 1 ELSE 0 END", id);
+  res.json({ ok: true });
+}));
+app.patch("/api/admin/covers/:id", needAdmin, h(async (req, res) => {
+  await db.run("UPDATE covers SET label=? WHERE id=?", clean(req.body.label, 200), toId(req.params.id)); res.json({ ok: true });
+}));
+app.delete("/api/admin/covers/:id", needAdmin, h(async (req, res) => {
+  await db.run("DELETE FROM covers WHERE id=?", toId(req.params.id)); res.json({ ok: true });
 }));
 
 /* readers */

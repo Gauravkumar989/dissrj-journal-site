@@ -225,6 +225,7 @@ PAGES = r"""
         <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tabSubs" type="button">Submissions <span class="badge bg-danger" id="subBadge" style="display:none"></span></button></li>
         <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tabUsers" type="button">Readers</button></li>
         <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tabDl" type="button">Downloads</button></li>
+        <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tabCovers" type="button">Covers</button></li>
         <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tabSite" type="button">Site &amp; Board</button></li>
         <li class="nav-item" id="tabOwnerLi" style="display:none"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tabOwner" type="button">🔒 Members &amp; Login</button></li>
         <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tabSet" type="button" id="tabSetBtn">My password</button></li>
@@ -285,6 +286,17 @@ PAGES = r"""
             <span class="small text-muted">Change the status and click Save: the author sees it under “Check Paper Status” (and gets an email, if email is set up).</span>
           </div>
           <div class="adm-scroll"><table class="adm-tbl"><thead><tr><th>Paper ID / date</th><th>Paper</th><th>Author</th><th>File</th><th>Status &amp; note to author</th><th></th></tr></thead><tbody id="admSubs"></tbody></table></div>
+        </div>
+        <!-- cover images -->
+        <div class="tab-pane fade" id="tabCovers">
+          <p class="small text-muted">Upload the cover of each issue. The cover marked <b>Current</b> is shown on the home page, the Current Issue page and the side column. All covers appear on Cover Pages and Archives.</p>
+          <form id="coverForm" class="row g-2 adm-form mb-3 align-items-end">
+            <div class="col-md-4"><label>Cover image (JPG / PNG) *</label><input class="form-control" type="file" name="img" accept="image/jpeg,image/png,image/webp" required></div>
+            <div class="col-md-4"><label>Caption</label><input class="form-control" name="label" placeholder="October – December 2026 · Vol. 13, No. 4"></div>
+            <div class="col-md-2"><div class="form-check mb-2"><input class="form-check-input" type="checkbox" name="current" id="covCur" checked><label class="form-check-label" for="covCur">Current cover</label></div></div>
+            <div class="col-md-2"><button class="btn btn-brand w-100" type="submit" id="coverSave">Upload cover</button></div>
+          </form>
+          <div class="row g-3" id="admCovers"></div>
         </div>
         <!-- site details & editorial board -->
         <div class="tab-pane fade" id="tabSite">
