@@ -200,6 +200,7 @@ PAGES = r"""
       <div class="col-12"><label class="form-label small fw-semibold" data-i18n="lPass">Password</label><input class="form-control" type="password" name="password" autocomplete="current-password" required></div>
       <div class="col-12"><button class="btn btn-brand w-100 py-2" type="submit" data-i18n="login">Login</button></div>
     </form>
+    <div class="alert alert-info small mt-2" id="admSetupNote" style="display:none"><b>First time set-up.</b> Create the chief editor's ID and password below. Only the person who receives the OTP can do this.</div>
     <details class="mt-3" id="admForgot"><summary class="small fw-semibold" style="color:var(--sky);cursor:pointer" data-i18n="edForgot">Forgot editor ID or password?</summary>
       <p class="small text-muted mt-2 mb-2"><span data-i18n="edForgotP">The chief editor can set a new ID and password with an OTP sent to the registered mobile</span> <b class="phint"></b>.</p>
       <button class="btn btn-sky btn-sm mb-2" type="button" id="resetOtpBtn" data-i18n="sendOtp">Send OTP</button>

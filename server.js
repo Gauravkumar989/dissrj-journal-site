@@ -93,12 +93,14 @@ async function init() {
     SECRET = (await db.get("SELECT value FROM meta WHERE key='secret'")).value;
   }
 
-  /* first editor (the chief editor) comes from ADMIN_ID / ADMIN_PASSWORD */
+  /* first editor (the chief editor): from ADMIN_ID / ADMIN_PASSWORD if set, otherwise created on the
+     Editor Login page with an OTP sent to the authorized email / mobile */
   if (!(await db.get("SELECT 1 AS x FROM admins LIMIT 1"))) {
     const id = process.env.ADMIN_ID, pw = process.env.ADMIN_PASSWORD;
-    if (!id || !pw) throw new Error("No editor account yet. Set ADMIN_ID and ADMIN_PASSWORD (in the .env file, or on Vercel in Settings → Environment Variables), then start again.");
-    await db.run("INSERT INTO admins(username,password_hash,role) VALUES(?,?,'owner') ON CONFLICT DO NOTHING", id, hashPassword(pw));
-    console.log(`  ✔ Chief editor account "${id}" created. You can now remove ADMIN_PASSWORD.`);
+    if (id && pw) {
+      await db.run("INSERT INTO admins(username,password_hash,role) VALUES(?,?,'owner') ON CONFLICT DO NOTHING", id, hashPassword(pw));
+      console.log(`  ✔ Chief editor account "${id}" created. You can now remove ADMIN_PASSWORD.`);
+    } else console.log("  ℹ No editor account yet: open Editor Login and create it with an OTP.");
   }
   await db.run(`UPDATE admins SET role='owner' WHERE id=(SELECT MIN(id) FROM admins)
     AND NOT EXISTS(SELECT 1 FROM admins WHERE role='owner')`);
@@ -305,10 +307,16 @@ app.get("/api/health", async (req, res) => {
   const env = process.env, dbVars = Object.keys(env).filter(k => /^postgres(ql)?:\/\//.test(env[k] || "")).sort();
   const out = {
     database_address_found: !!databaseUrl(), database_settings_seen: dbVars,
-    ADMIN_ID_set: !!env.ADMIN_ID, ADMIN_PASSWORD_set: !!env.ADMIN_PASSWORD,
+    ADMIN_ID_set: !!env.ADMIN_ID, ADMIN_PASSWORD_set: !!env.ADMIN_PASSWORD, owner_email_for_otp: OWNER_EMAIL ? emailHint(OWNER_EMAIL) : "",
     otp_by_sms_ready: smsReady(), otp_by_email_ready: mailReady(), on_vercel: !!env.VERCEL,
   };
-  try { await ensureReady(); out.database_connected = true; out.status = "OK: the website is set up."; }
+  try {
+    await ensureReady(); out.database_connected = true;
+    out.editor_account_exists = !!(await db.get("SELECT 1 AS x FROM admins LIMIT 1"));
+    out.status = out.editor_account_exists ? "OK: the website is set up."
+      : (smsReady() || mailReady()) ? "OK: now open Editor Login and create the chief editor ID and password with the OTP."
+      : "ALMOST: add SMTP_USER and SMTP_PASS (or ADMIN_ID and ADMIN_PASSWORD) in Vercel, redeploy, then open Editor Login.";
+  }
   catch (e) { out.database_connected = false; out.status = "NOT READY: " + e.message; }
   res.set("Cache-Control", "no-store").json(out);
 });
@@ -473,6 +481,7 @@ app.post("/api/admin/login", h(async (req, res) => {
   const th = await throttle("a:" + req.ip);
   if (th.blocked) return res.status(429).json({ error: "Too many attempts. Please try again in 15 minutes." });
   const a = await db.get("SELECT * FROM admins WHERE lower(username)=lower(?)", clean(req.body.username, 100));
+  if (!a && !(await db.get("SELECT 1 AS x FROM admins LIMIT 1"))) return res.status(409).json({ error: "No editor account yet. Use “Create the chief editor login” below, with the OTP." });
   if (!a || !checkPassword(req.body.password || "", a.password_hash)) { await th.fail(); return res.status(401).json({ error: "Wrong editor ID or password." }); }
   await th.ok();
   setCookie(res, "dissrj_admin", makeToken({ role: "admin", id: a.id }, 1), 1);
@@ -483,7 +492,8 @@ app.get("/api/admin/me", needAdmin, (req, res) => {
   const { id, username, name, role } = req.admin;
   res.json({ admin: { id, username, name, role }, phoneHint: [smsReady() || !mailReady() ? phoneHint() : "", mailReady() && OWNER_EMAIL ? emailHint(OWNER_EMAIL) : ""].filter(Boolean).join(" / "), unlockedUntil: role === "owner" ? unlockLeft(req.admin) : 0 });
 });
-app.get("/api/admin/phone-hint", (req, res) => res.json({ phoneHint: [smsReady() || !mailReady() ? phoneHint() : "", mailReady() && OWNER_EMAIL ? emailHint(OWNER_EMAIL) : ""].filter(Boolean).join(" / ") }));
+app.get("/api/admin/phone-hint", h(async (req, res) => res.json({ phoneHint: [smsReady() || !mailReady() ? phoneHint() : "", mailReady() && OWNER_EMAIL ? emailHint(OWNER_EMAIL) : ""].filter(Boolean).join(" / "),
+  setup: !(await db.get("SELECT 1 AS x FROM admins LIMIT 1")) })));
 app.post("/api/admin/password", needAdmin, h(async (req, res) => {
   if (req.admin.role === "owner") return res.status(403).json({ error: "The chief editor changes login details in “Members & Login”, with an OTP." });
   const row = await db.get("SELECT password_hash FROM admins WHERE id=?", req.admin.id);
@@ -515,6 +525,11 @@ app.post("/api/admin/reset", h(async (req, res) => {
   const err = await useOtp("reset", req.body.otp);
   if (err) { await th.fail(); return res.status(400).json({ error: err }); }
   const owner = await db.get("SELECT id FROM admins WHERE role='owner'");
+  if (!owner) {           /* first time: create the chief editor */
+    if (!username) { return res.status(400).json({ error: "Enter the editor ID you want." }); }
+    await db.run("INSERT INTO admins(username,password_hash,name,role) VALUES(?,?,?,'owner')", username, hashPassword(pw), "Chief Editor");
+    await th.ok(); return res.json({ ok: true, created: true });
+  }
   if (username && await db.get("SELECT 1 AS x FROM admins WHERE lower(username)=lower(?) AND id<>?", username, owner.id))
     return res.status(409).json({ error: "That editor ID is already used by a member." });
   await db.run("UPDATE admins SET password_hash=? WHERE id=?", hashPassword(pw), owner.id);

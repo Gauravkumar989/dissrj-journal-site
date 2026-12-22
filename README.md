@@ -90,8 +90,8 @@ PDFs are sent in 3 MB parts, so files of any size up to `MAX_UPLOAD_MB` (default
 
    | Name | Value |
    |---|---|
-   | `ADMIN_ID` | your editor ID (e.g. `admin`) |
-   | `ADMIN_PASSWORD` | a strong password (used only to create the first editor account) |
+   | `ADMIN_ID` | your editor ID, e.g. `BhardwajSonu` (optional, see below) |
+   | `ADMIN_PASSWORD` | your editor password (optional; used only to create the first editor account; never put it in the code) |
    | `SESSION_SECRET` | any long random text (optional; keeps logins valid across deploys) |
    | `OWNER_PHONE` | `8950296360` |
    | `SMS_PROVIDER` | `fast2sms` or `msg91` (SMS OTP; set this and/or the Gmail settings below) |
@@ -108,7 +108,13 @@ PDFs are sent in 3 MB parts, so files of any size up to `MAX_UPLOAD_MB` (default
 
 **If the site says "The website is not set up yet":**
 - *No database is connected* (or *EROFS: read-only file system*): the Neon database is not linked to this project. Open **Storage**, create or choose the Neon database, click **Connect Project**, tick **Production, Preview and Development**, then **Redeploy**. Settings only reach the site after a redeploy.
-- *No editor account yet*: add `ADMIN_ID` and `ADMIN_PASSWORD` in **Settings → Environment Variables**, then **Redeploy**.
+- *No editor account yet*: either add `ADMIN_ID` and `ADMIN_PASSWORD` in **Settings → Environment Variables** and **Redeploy**, or (with `SMTP_USER`/`SMTP_PASS` or SMS set up) open **Editor Login**: it shows **Create the chief editor login**; press **Send OTP**, type the code from the email / SMS, choose the ID (`BhardwajSonu` is filled in) and password.
+
+### Editor ID and password with OTP
+- **First time:** if no editor account exists, Editor Login turns into **Create the chief editor login**. Only the person who gets the OTP (email `OWNER_EMAIL`/`SMTP_USER`, or SMS to `OWNER_PHONE`) can create it.
+- **Change later:** Editor Panel → **🔒 Members & Login** → **Send OTP** → change ID / password, add or remove members.
+- **Forgot:** Editor Login → **Forgot editor ID or password?** → **Send OTP** → set a new ID / password.
+- Changing `ADMIN_ID` / `ADMIN_PASSWORD` in Vercel after the account exists does **not** change the login; use the OTP instead.
 
 Good to know about Vercel:
 - The free **Hobby** plan is meant for non-commercial sites. If the journal earns money (for example publication fees), Vercel's terms ask for the **Pro** plan.

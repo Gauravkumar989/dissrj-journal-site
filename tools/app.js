@@ -451,10 +451,22 @@ $("#memRows").addEventListener("click",async e=>{
 /* forgot ID/password on the login box */
 $("#admResetForm").addEventListener("submit",async e=>{
   e.preventDefault(); const f=e.target;
-  try{ await api("/api/admin/reset",{json:{otp:f.otp.value,username:f.username.value.trim(),password:f.password.value}}); f.reset(); $("#admForgot").open=false; toast("New login saved. Log in with it now."); }
+  try{ const u=f.username.value.trim(); const d=await api("/api/admin/reset",{json:{otp:f.otp.value,username:u,password:f.password.value}}); f.reset(); $("#admForgot").open=false;
+    if(d.created){ setupMode(false); $("#admLoginForm").username.value=u; toast("Chief editor login created. Log in with it now."); }
+    else toast("New login saved. Log in with it now."); }
   catch(err){ toast(esc(err.message)); }
 });
-api("/api/admin/phone-hint").then(d=>$$(".phint").forEach(e=>e.textContent=d.phoneHint)).catch(()=>{});
+/* first time (no editor account yet): the login box becomes "create the chief editor login" with an OTP */
+function setupMode(on){
+  const F=$("#admForgot"), sm=F.querySelector("summary"), p=F.querySelector("p span"), u=$("#admResetForm").username, b=$("#admResetForm button");
+  $("#admLoginForm").style.display=on?"none":""; $("#admSetupNote").style.display=on?"":"none";
+  [sm,p,b].forEach(x=>x.removeAttribute("data-i18n"));
+  sm.textContent=on?"Create the chief editor login":"Forgot editor ID or password?";
+  p.textContent=on?"No editor account exists yet. Press Send OTP; the code goes to":"The chief editor can set a new ID and password with an OTP sent to";
+  u.placeholder=on?"Choose your editor ID":"New editor ID (leave empty to keep it)"; u.required=on; u.value=on?"BhardwajSonu":"";
+  b.textContent=on?"Create login":"Set new login"; if(on) F.open=true;
+}
+api("/api/admin/phone-hint").then(d=>{ $$(".phint").forEach(e=>e.textContent=d.phoneHint); if(d.setup) setupMode(true); }).catch(()=>{});
 
 /* upload form: year + issue no. fill in the volume and months */
 function autoIssue(){
